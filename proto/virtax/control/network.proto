@@ -1,0 +1,49 @@
+syntax = "proto3";
+
+package virtax.control.network;
+
+import "virtax/machine/model.proto";
+
+service Network {
+  rpc Create(CreateRequest) returns (virtax.machine.Network);
+  rpc Get(GetRequest) returns (virtax.machine.Network);
+  rpc List(ListRequest) returns (ListAnswer);
+  rpc Update(UpdateRequest) returns (virtax.machine.Network);
+  rpc Remove(RemoveRequest) returns (RemoveAnswer);
+}
+
+message CreateRequest {
+  virtax.machine.Described described = 1;
+  optional string range = 2;
+  // What the network is connected to outside the cluster; nothing, unless
+  // given, and never afterwards.
+  optional virtax.machine.Extern extern = 3;
+}
+
+message GetRequest {
+  string network = 1;
+}
+
+message ListRequest {
+  virtax.machine.Matching matching = 1;
+}
+
+message ListAnswer {
+  repeated virtax.machine.Network networks = 1;
+}
+
+message UpdateRequest {
+  string network = 1;
+  virtax.machine.Described described = 2;
+  // The route targets a connected network takes from now on; they stay as
+  // they are when not given.
+  optional virtax.machine.ExternChange extern = 3;
+}
+
+message RemoveRequest {
+  string network = 1;
+}
+
+message RemoveAnswer {
+  string removed = 1;
+}

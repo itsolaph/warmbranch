@@ -1,0 +1,150 @@
+syntax = "proto3";
+
+package virtax.control.access;
+
+import "google/protobuf/timestamp.proto";
+import "virtax/machine/model.proto";
+import "virtax/cluster/access.proto";
+
+service Access {
+  rpc Provider(ProviderRequest) returns (ProviderAnswer);
+  rpc Begin(BeginRequest) returns (BeginAnswer);
+  rpc Finish(FinishRequest) returns (Session);
+  rpc Pair(PairRequest) returns (PairAnswer);
+  rpc Pairing(PairingRequest) returns (PairingAnswer);
+  rpc Approve(ApproveRequest) returns (ApproveAnswer);
+  rpc Paired(PairedRequest) returns (Session);
+  rpc Me(MeRequest) returns (MeAnswer);
+  rpc SignOut(SignOutRequest) returns (SignOutAnswer);
+  rpc CreateKey(CreateKeyRequest) returns (CreateKeyAnswer);
+  rpc GetKey(GetKeyRequest) returns (virtax.cluster.ApiKey);
+  rpc ListKeys(ListKeysRequest) returns (ListKeysAnswer);
+  rpc UpdateKey(UpdateKeyRequest) returns (virtax.cluster.ApiKey);
+  rpc RevokeKey(RevokeKeyRequest) returns (RevokeKeyAnswer);
+}
+
+message Session {
+  string token = 1;
+  virtax.cluster.Person person = 2;
+  google.protobuf.Timestamp until = 3;
+}
+
+message ProviderRequest {}
+
+message ProviderAnswer {
+  string issuer = 1;
+}
+
+message BeginRequest {}
+
+message BeginAnswer {
+  string attempt = 1;
+  string at = 2;
+}
+
+message FinishRequest {
+  string attempt = 1;
+  string answer = 2;
+}
+
+message PairRequest {
+  optional string what = 1;
+}
+
+message PairAnswer {
+  string pairing = 1;
+  string code = 2;
+  string at = 3;
+}
+
+message PairingRequest {
+  string code = 1;
+}
+
+message PairingAnswer {
+  optional string what = 1;
+  google.protobuf.Timestamp since = 2;
+}
+
+message ApproveRequest {
+  string code = 1;
+}
+
+message ApproveAnswer {
+  string approved = 1;
+}
+
+message PairedRequest {
+  string pairing = 1;
+}
+
+message MeRequest {}
+
+message MeAnswer {
+  virtax.cluster.Person person = 1;
+  oneof with {
+    bool session = 2;
+    string key = 3;
+  }
+}
+
+message SignOutRequest {}
+
+message SignOutAnswer {
+  string signed_out = 1;
+}
+
+message CreateKeyRequest {
+  google.protobuf.Timestamp expires = 1;
+  virtax.machine.Described described = 2;
+}
+
+message CreateKeyAnswer {
+  virtax.cluster.ApiKey key = 1;
+  string secret = 2;
+}
+
+message GetKeyRequest {
+  string key = 1;
+}
+
+message ListKeysRequest {
+  virtax.machine.Matching matching = 1;
+}
+
+message ListKeysAnswer {
+  repeated virtax.cluster.ApiKey keys = 1;
+}
+
+message UpdateKeyRequest {
+  string key = 1;
+  virtax.machine.Described described = 2;
+}
+
+message RevokeKeyRequest {
+  string key = 1;
+}
+
+message RevokeKeyAnswer {
+  string revoked = 1;
+}
+
+message Unproven {}
+
+message NeedsPerson {}
+
+message Refused {}
+
+message NoProvider {}
+
+message NoSuchAttempt {}
+
+message NotAdmitted {
+  string email = 1;
+}
+
+message NoSuchPairing {}
+
+message NoSuchKey {
+  string key = 1;
+}

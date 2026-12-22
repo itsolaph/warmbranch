@@ -1,0 +1,19 @@
+# Example Virtax host_services & guest_services stanzas for WarmBranch.
+# Append to your cluster.toml before `virtax-install up cluster.toml`.
+#
+# CLOUD VM SAFETY: Never bind `at = "169.254.169.254"` on GCP/AWS/Azure hosts;
+# virtax-worker adds the IP to virtax-net0 in the host root netns and hijacks
+# host IMDS routing. Use `169.254.169.253` or `10.64.255.254`.
+
+[[cluster.host_services]]
+name = "warmbranch-host"
+at = "169.254.169.253"
+image = "127.0.0.1:5000/warmbranch/host:v1"
+config = { port = 8080, admin_listen = "127.0.0.1:18080" }
+variables = { WARMBRANCH_ADMIN_TOKEN = { store = "<store_id>", name = "admin-token" } }
+
+[[cluster.guest_services]]
+name = "warmbranch-guest"
+image = "127.0.0.1:5000/warmbranch/guest:v1"
+command = ["/bin/warmbranch-guest"]
+hooks = ["before-capture", "after-start-from-point", "after-wake"]

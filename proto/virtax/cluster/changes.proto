@@ -1,0 +1,1008 @@
+syntax = "proto3";
+
+package virtax.cluster;
+
+import "google/protobuf/timestamp.proto";
+import "virtax/machine/machine.proto";
+import "virtax/machine/model.proto";
+import "virtax/cluster/access.proto";
+import "virtax/cluster/ingress.proto";
+import "virtax/cluster/storage.proto";
+
+enum NodeKind {
+  NODE_KIND_INGRESS = 0;
+  NODE_KIND_WORKER = 1;
+}
+
+message JoinNode {
+  string name = 1;
+  string at = 2;
+  NodeKind kind = 3;
+  // The rules the node's build can apply, under the second rules: a node
+  // whose build cannot apply the agreed ones is not let in.
+  Applies applies = 4;
+  // What the node's host has, as it said it to the control nodes before it
+  // asked, from the eighth rules: a member takes machines as what it has
+  // from the moment it joins, and a worker that has said nothing is held up
+  // until it has.
+  optional virtax.machine.Has has = 5;
+}
+
+// The refusal of a node whose build cannot apply the rules the cluster has
+// agreed to.
+message CannotFollow {
+  Applies applies = 1;
+  uint32 agreed = 2;
+}
+
+// The refusal of a worker or an ingress node that asks to join under the
+// name of one of the cluster's control nodes.
+message NodeNameTaken {
+  string node = 1;
+}
+
+message DrainNode {
+  string node = 1;
+}
+
+message ExcludeNode {
+  string node = 1;
+}
+
+message IncludeNode {
+  string node = 1;
+}
+
+message LeaveNode {
+  string node = 1;
+}
+
+message UndrainNode {
+  string node = 1;
+}
+
+enum Found {
+  FOUND_ALIVE = 0;
+  FOUND_DEAD = 1;
+}
+
+message FoundHealth {
+  string node = 1;
+  Found found = 2;
+}
+
+message LeaderElected {
+  string node = 1;
+}
+
+message CreateNetwork {
+  string id = 1;
+  google.protobuf.Timestamp made = 2;
+  virtax.machine.Described described = 3;
+  // The addresses its nets are given, as an IPv4 block.
+  optional string range = 4;
+  // From rules 7: what the network is connected to.
+  optional virtax.machine.Extern extern = 5;
+  // From rules 7: the block of addresses the cluster gives its own
+  // machines, as the proposing node's configuration has it, which a
+  // connected network's range shares nothing with.
+  optional string own = 6;
+}
+
+message UpdateNetwork {
+  string network = 1;
+  virtax.machine.Described described = 2;
+  // From rules 7: the route targets a connected network takes from now on.
+  optional virtax.machine.ExternChange extern = 3;
+}
+
+message RemoveNetwork {
+  string network = 1;
+}
+
+message CreateDisk {
+  string id = 1;
+  google.protobuf.Timestamp made = 2;
+  uint64 size = 3;
+  virtax.machine.Described described = 4;
+  string live = 5;
+  string base = 6;
+}
+
+message ImageCredentials {
+  string username = 1;
+  oneof password {
+    bytes sealed = 2;
+    virtax.machine.SecretRef secret = 3;
+  }
+}
+
+message DiskFromImage {
+  string id = 1;
+  google.protobuf.Timestamp made = 2;
+  string image = 3;
+  ImageCredentials credentials = 4;
+  virtax.machine.Described described = 5;
+  reserved 6;
+  reserved "image_layer";
+  string live = 7;
+  string credential = 8;
+  // From rules 8: which of the image's variants the disk is made of.
+  optional virtax.machine.Architecture architecture = 9;
+}
+
+message KeptCredential {
+  virtax.machine.RegistryCredential credential = 1;
+  bytes sealed = 2;
+}
+
+message CreateCredential {
+  virtax.machine.RegistryCredential credential = 1;
+  bytes sealed = 2;
+}
+
+message UpdateCredential {
+  string credential = 1;
+  optional string username = 2;
+  oneof password {
+    bytes sealed = 3;
+    virtax.machine.SecretRef secret = 4;
+  }
+  virtax.machine.Described described = 5;
+}
+
+message NodeHeld {
+  string node = 1;
+  optional string held = 2;
+}
+
+message RemoveCredential {
+  string credential = 1;
+}
+
+message DiskFromUrl {
+  string id = 1;
+  google.protobuf.Timestamp made = 2;
+  string url = 3;
+  virtax.machine.Described described = 4;
+  string live = 5;
+  string base = 6;
+}
+
+message CopyDisk {
+  string id = 1;
+  google.protobuf.Timestamp made = 2;
+  string disk = 3;
+  virtax.machine.Described described = 4;
+  string live = 5;
+  string source_live = 6;
+}
+
+message GrowDisk {
+  string disk = 1;
+  uint64 size = 2;
+}
+
+message UpdateDisk {
+  string disk = 1;
+  virtax.machine.Described described = 2;
+}
+
+message RemoveDisk {
+  string disk = 1;
+}
+
+message NewNet {
+  string name = 1;
+  string network = 2;
+  string address = 3;
+  virtax.machine.Egress egress = 4;
+  repeated string names = 5;
+  string pick_from = 6;
+  repeated string kept = 7;
+}
+
+message SetNames {
+  string machine = 1;
+  string net = 2;
+  repeated string names = 3;
+}
+
+message NewDevice {
+  oneof kind {
+    virtax.machine.BlockDevice block = 1;
+    NewNet net = 2;
+  }
+}
+
+message CreateMachine {
+  string id = 1;
+  google.protobuf.Timestamp made = 2;
+  virtax.machine.Start start = 3;
+  virtax.machine.Described described = 4;
+  repeated NewDevice devices = 5;
+  string on = 6;
+  reserved 7;
+  reserved "idle";
+}
+
+message UpdateMachine {
+  string machine = 1;
+  virtax.machine.Described described = 2;
+}
+
+message RemoveMachine {
+  string machine = 1;
+}
+
+message StartMachine {
+  string machine = 1;
+  string on = 2;
+}
+
+message StopMachine {
+  string machine = 1;
+  bool force = 2;
+  uint64 grace = 3;
+}
+
+message PauseMachine {
+  string machine = 1;
+}
+
+message ResumeMachine {
+  string machine = 1;
+}
+
+message HibernateMachine {
+  string machine = 1;
+}
+
+message WakeMachine {
+  string machine = 1;
+  string on = 2;
+}
+
+message CapturedDisk {
+  string name = 1;
+  string disk = 2;
+  string live = 3;
+}
+
+message CaptureMachine {
+  string machine = 1;
+  string point = 2;
+  google.protobuf.Timestamp made = 3;
+  virtax.machine.Described described = 4;
+  repeated CapturedDisk disks = 5;
+}
+
+message MoveMachine {
+  string machine = 1;
+  string to = 2;
+  // The longest the machine may be held still for the switch, in
+  // milliseconds, when the move asks for a span of its own.
+  optional uint64 held_still_at_most = 3;
+  // The draining worker a drain asks the machine off, set only from the
+  // fifth rules: the move is refused unless the machine is still on it and
+  // it still drains. Empty for a move a caller asked for.
+  string draining = 4;
+}
+
+message ResizeMachine {
+  string machine = 1;
+  optional uint32 cpus = 2;
+  optional uint64 memory = 3;
+}
+
+message PlugDevice {
+  string machine = 1;
+  NewDevice device = 2;
+}
+
+message UnplugDevice {
+  string machine = 1;
+  string name = 2;
+}
+
+message SetEgress {
+  string machine = 1;
+  string net = 2;
+  virtax.machine.Egress egress = 3;
+}
+
+message SetEnvironment {
+  string machine = 1;
+  virtax.machine.Environment environment = 2;
+}
+
+message SetServices {
+  string machine = 1;
+  repeated virtax.machine.UsesService services = 2;
+}
+
+message UpdatePoint {
+  string point = 1;
+  virtax.machine.Described described = 2;
+}
+
+message RemovePoint {
+  string point = 1;
+}
+
+message CreateStore {
+  string id = 1;
+  google.protobuf.Timestamp made = 2;
+  map<string, bytes> sealed = 3;
+  virtax.machine.Described described = 4;
+}
+
+message UpdateStore {
+  string store = 1;
+  virtax.machine.Described described = 2;
+}
+
+message SetSecret {
+  virtax.machine.SecretRef secret = 1;
+  bytes sealed = 2;
+  google.protobuf.Timestamp made = 3;
+}
+
+message SetAllSecrets {
+  string store = 1;
+  map<string, bytes> sealed = 2;
+  google.protobuf.Timestamp made = 3;
+}
+
+message RemoveSecret {
+  virtax.machine.SecretRef secret = 1;
+}
+
+message RemoveStore {
+  string store = 1;
+}
+
+message CreateKey {
+  string id = 1;
+  string of = 2;
+  google.protobuf.Timestamp made = 3;
+  google.protobuf.Timestamp expires = 4;
+  virtax.machine.Described described = 5;
+  bytes hash = 6;
+}
+
+message UpdateKey {
+  string key = 1;
+  string of = 2;
+  virtax.machine.Described described = 3;
+}
+
+message RevokeKey {
+  string key = 1;
+  string of = 2;
+}
+
+message BeginSignIn {
+  SignInAttempt attempt = 1;
+  google.protobuf.Timestamp made = 2;
+}
+
+message TakeSignIn {
+  string attempt = 1;
+  google.protobuf.Timestamp made = 2;
+}
+
+message Pair {
+  WaitingPairing pairing = 1;
+  google.protobuf.Timestamp made = 2;
+}
+
+message ApprovePairing {
+  string code = 1;
+  StartSession session = 2;
+  bytes token = 3;
+  google.protobuf.Timestamp made = 4;
+}
+
+message TakePairing {
+  string pairing = 1;
+  google.protobuf.Timestamp made = 2;
+}
+
+message StartSession {
+  Person person = 1;
+  bytes hash = 2;
+  google.protobuf.Timestamp until = 3;
+}
+
+message SignOut {
+  string person = 1;
+  bytes hash = 2;
+}
+
+message Removed {
+  string removed = 1;
+}
+
+message Left {
+  string left = 1;
+}
+
+message Revoked {
+  string revoked = 1;
+}
+
+message SignedOut {
+  string signed_out = 1;
+}
+
+message Started {
+  Person person = 1;
+  google.protobuf.Timestamp until = 2;
+}
+
+message Noted {}
+
+// The answer to a report the cluster applied before, sent again, when the
+// control node that answers no longer knows what it came to: the proposer
+// reads that from the agreed state, at or after the answer's position.
+message Repeated {}
+
+message NoSuchNode {
+  string node = 1;
+}
+
+message NotDrained {
+  string node = 1;
+}
+
+message NotWorker {
+  string node = 1;
+}
+
+message NotItsWorker {
+  string machine = 1;
+  string node = 2;
+}
+
+// The switch of a moving machine to the worker it moves to: the one change
+// the worker it leaves proposes while the machine is held still. It names
+// what it expects of the cluster's state, and is refused when any of it is
+// not so.
+message Switch {
+  message Volume {
+    string volume = 1;
+    // The volume's live layer, still live, as the worker left it.
+    string live = 2;
+    // The end of the live layer's log, and the last sequence written to it.
+    uint64 end = 3;
+    uint64 sequence = 4;
+    // Every place of the live layer the leaving worker holds.
+    repeated Segment held = 5;
+  }
+  string machine = 1;
+  string from = 2;
+  string to = 3;
+  // Each of the machine's volumes, every one of them.
+  repeated Volume volumes = 4;
+  // The last report the leaving worker made of the machine or its volumes
+  // before the switch: it is applied first.
+  uint64 incarnation = 5;
+  uint64 sequence = 6;
+}
+
+// The switch was refused: the machine runs on where it is.
+// The refusal of bringing a machine back once the worker it moved to has
+// said that it runs it there: it is that worker's.
+// The refusal of bringing back a machine that is not between two workers,
+// or not wanted running or paused.
+message NotArriving {
+  string machine = 1;
+}
+
+message RunsThere {
+  string machine = 1;
+  // The worker the machine moved to.
+  string on = 2;
+}
+
+message NotSwitched {
+  string machine = 1;
+  string why = 2;
+}
+
+message NoSuchKey {
+  string key = 1;
+}
+
+message Malformed {
+  string what = 1;
+}
+
+message Allocation {
+  RangeConfig range = 1;
+  Protocol protocol = 2;
+  optional string address = 3;
+  virtax.machine.PortOrRange port = 4;
+  uint64 seed = 5;
+}
+
+message AllocatePort {
+  string id = 1;
+  google.protobuf.Timestamp made = 2;
+  Allocation ask = 3;
+  Target to = 4;
+  virtax.machine.AddressBlocks from = 5;
+  virtax.machine.Described described = 6;
+}
+
+message UpdatePort {
+  string port = 1;
+  virtax.machine.Described described = 2;
+}
+
+message PointPort {
+  string port = 1;
+  Target to = 2;
+}
+
+message AllowPort {
+  string port = 1;
+  virtax.machine.AddressBlocks from = 2;
+}
+
+message ReleasePort {
+  string port = 1;
+}
+
+message NewSshKey {
+  string id = 1;
+  google.protobuf.Timestamp made = 2;
+  string key = 3;
+  string fingerprint = 4;
+  repeated string users = 5;
+  virtax.machine.Described described = 6;
+}
+
+message CreateGateway {
+  string id = 1;
+  google.protobuf.Timestamp made = 2;
+  Allocation ask = 3;
+  optional string to = 4;
+  virtax.machine.AddressBlocks from = 5;
+  repeated NewSshKey keys = 6;
+  Gateway.HostKey host_key = 7;
+  bytes sealed_host_key = 8;
+  virtax.machine.Described described = 9;
+}
+
+message UpdateGateway {
+  string gateway = 1;
+  virtax.machine.Described described = 2;
+}
+
+message PointGateway {
+  string gateway = 1;
+  optional string to = 2;
+}
+
+message AllowGateway {
+  string gateway = 1;
+  virtax.machine.AddressBlocks from = 2;
+}
+
+message AuthorizeSshKey {
+  string gateway = 1;
+  NewSshKey key = 2;
+}
+
+message RevokeSshKey {
+  string gateway = 1;
+  string key = 2;
+}
+
+message RemoveGateway {
+  string gateway = 1;
+}
+
+enum Proof {
+  PROOF_SIGNED = 0;
+  PROOF_HTTP_01 = 1;
+  PROOF_DNS_01 = 2;
+  PROOF_EITHER = 3;
+}
+
+message IssuerChosen {
+  string name = 1;
+  Proof proof = 2;
+}
+
+message IssuedFor {
+  string id = 1;
+  google.protobuf.Timestamp made = 2;
+  IssuerChosen issuer = 3;
+}
+
+message HostCertificate {
+  oneof choice {
+    string certificate = 1;
+    IssuedFor issued = 2;
+  }
+}
+
+message CreateHost {
+  string id = 1;
+  google.protobuf.Timestamp made = 2;
+  string hostname = 3;
+  Mode mode = 4;
+  HostTarget to = 5;
+  HostCertificate certificate = 6;
+  virtax.machine.AddressBlocks from = 7;
+  optional bool proxy_protocol = 8;
+  virtax.machine.Described described = 9;
+  optional bool wakes = 10;
+}
+
+message UpdateHost {
+  string host = 1;
+  virtax.machine.Described described = 2;
+}
+
+message PointHost {
+  string host = 1;
+  HostTarget to = 2;
+}
+
+message CertifyHost {
+  string host = 1;
+  HostCertificate certificate = 2;
+}
+
+message AllowHost {
+  string host = 1;
+  virtax.machine.AddressBlocks from = 2;
+}
+
+message ProxyHost {
+  string host = 1;
+  bool on = 2;
+}
+
+message RemoveHost {
+  string host = 1;
+}
+
+message CreateZone {
+  string id = 1;
+  google.protobuf.Timestamp made = 2;
+  string domain = 3;
+  repeated string name_servers = 4;
+  virtax.machine.Described described = 5;
+}
+
+message HostResolved {
+  string host = 1;
+  bool resolves = 2;
+}
+
+message ZoneDelegated {
+  string zone = 1;
+  bool delegated = 2;
+}
+
+message SetOwnNames {
+  message Named {
+    OwnName name = 1;
+    IssuerChosen issuer = 2;
+  }
+  repeated Named names = 1;
+  google.protobuf.Timestamp made = 2;
+}
+
+message UpdateZone {
+  string zone = 1;
+  virtax.machine.Described described = 2;
+}
+
+message SetRecord {
+  string zone = 1;
+  string name = 2;
+  RecordKind kind = 3;
+  repeated string values = 4;
+  uint64 ttl = 5;
+}
+
+message UnsetRecord {
+  string zone = 1;
+  string name = 2;
+  RecordKind kind = 3;
+}
+
+message RemoveZone {
+  string zone = 1;
+}
+
+message GivenCertificate {
+  string id = 1;
+  google.protobuf.Timestamp made = 2;
+  virtax.machine.SecretRef certificate = 3;
+  virtax.machine.SecretRef key = 4;
+  repeated string hostnames = 5;
+  google.protobuf.Timestamp expires = 6;
+  virtax.machine.Described described = 7;
+  // The sealed values the certificate and its key were read from: from
+  // rules 5 the change is refused when either secret holds another value at
+  // the change. Left out, nothing is judged, as before.
+  bytes certificate_read = 8;
+  bytes key_read = 9;
+}
+
+message IssueCertificate {
+  string id = 1;
+  google.protobuf.Timestamp made = 2;
+  repeated string hostnames = 3;
+  IssuerChosen issuer = 4;
+  virtax.machine.Described described = 5;
+}
+
+message UpdateCertificate {
+  string certificate = 1;
+  virtax.machine.Described described = 2;
+}
+
+message RenewCertificate {
+  string certificate = 1;
+}
+
+message RemoveCertificate {
+  string certificate = 1;
+}
+
+message SegmentTaken {
+  string on = 1;
+  uint64 at = 2;
+}
+
+message RangeHeld {
+  string range = 1;
+  string address = 2;
+  RangeUse use = 3;
+  repeated string blocks = 4;
+  repeated virtax.machine.PortRange only = 5;
+}
+
+// The rules a build can apply changes by: every one from `from` to `to`.
+message Applies {
+  uint32 from = 1;
+  uint32 to = 2;
+}
+
+// The cluster's rules are raised to `to`: every change agreed after this one
+// is applied by them. The leader proposes it by itself once every node can.
+// A machine that is arriving is on the worker it came from again, which
+// holds it still and lets it run on: under the second rules only. From the
+// fifth rules it names the arrival it was asked about, the worker the
+// machine comes from and the one it arrives on, and is refused for any
+// other; below them both are read as not there.
+message BringBack {
+  string machine = 1;
+  string from = 2;
+  string to = 3;
+}
+
+message RaiseRules {
+  uint32 to = 1;
+}
+
+message Built {
+  string node = 1;
+  string build = 2;
+  Applies applies = 3;
+  // From rules 6: how large the node's host is, as it says it.
+  optional Sized size = 4;
+}
+
+// How large a node's host is: its processors and its memory.
+message Sized {
+  uint32 cpus = 1;
+  uint64 memory_total = 2;
+}
+
+// From rules 8: what a node's host has, as the node says it: a worker and
+// an ingress node with what they send the control nodes, a control node of
+// itself.
+message HasSaid {
+  string node = 1;
+  virtax.machine.Has has = 2;
+}
+
+// From rules 7: a worker's endpoint in a fabric as it last said it, or none
+// when it has none.
+message EndpointSaid {
+  string node = 1;
+  optional EndpointSeen endpoint = 2;
+}
+
+// A host's endpoint in an EVPN fabric, with each link's session.
+message EndpointSeen {
+  uint32 as = 1;
+  string endpoint = 2;
+  repeated LinkSeen links = 3;
+}
+
+message LinkSeen {
+  string link = 1;
+  bool up = 2;
+}
+
+// From rules 6: the cluster's own id, drawn at random by the leader. A
+// change that brings an id to a cluster that has one changes nothing.
+message Identify {
+  bytes id = 1;
+}
+
+// From rules 6: the cluster's license, as the text it was installed from;
+// none removes it.
+message SetLicense {
+  optional string text = 1;
+}
+
+message Capacity {
+  string node = 1;
+  uint32 cpus = 2;
+  uint64 memory_total = 3;
+  optional uint64 memory_in_use = 4;
+  Overcommit overcommit = 5;
+  optional uint64 memory_reclaimable = 6;
+  optional uint64 memory_put_away = 7;
+  optional uint64 put_away_room = 8;
+  repeated PoolStretch pool = 9;
+  uint64 segment = 10;
+  repeated PoolSeen volumes = 11;
+  // The worker's own disk for local data; set together when any of them moved.
+  optional uint64 disk = 12;
+  optional uint64 disk_used = 13;
+  optional uint64 disk_unpushed = 14;
+  optional uint64 disk_cached = 15;
+  // The put-away figures and the disk figures are told: they are recorded
+  // as given, and one not given is cleared.
+  bool put_away_told = 16;
+  bool disk_told = 17;
+}
+
+message PoolSeen {
+  string pool = 1;
+  uint64 size = 2;
+}
+
+message RoomHanded {
+  PoolStretch piece = 1;
+}
+
+message PoolFull {}
+
+message SegmentAt {
+  string on = 1;
+  uint64 at = 2;
+}
+
+// Places side by side on one pool volume, 64 MiB apart: `length` places
+// from `at` on. Read from the fifth rules on, never below them.
+message PlaceRun {
+  string on = 1;
+  uint64 at = 2;
+  uint64 length = 3;
+}
+
+message PoolStretch {
+  string pool = 1;
+  uint64 from = 2;
+  uint64 to = 3;
+}
+
+message Overcommit {
+  oneof most {
+    double times = 1;
+    bool disabled = 2;
+  }
+}
+
+
+message HoldAddresses {
+  string node = 1;
+  repeated RangeHeld held = 2;
+  Dns dns = 3;
+}
+
+message CertificateIssued {
+  string certificate = 1;
+  string chain = 2;
+  bytes key = 3;
+  google.protobuf.Timestamp expires = 4;
+}
+
+message CertificateFailed {
+  string certificate = 1;
+  string why = 2;
+}
+
+// An order made with an ACME authority for a certificate, kept until the
+// authority answers it: its URL, the certificate's key once it is made for
+// the order's finalize, sealed with the kek, and when it was made. An empty
+// url forgets the order.
+message CertificateOrdered {
+  string certificate = 1;
+  string url = 2;
+  bytes key = 3;
+  int64 at = 4;
+}
+
+message Prove {
+  string certificate = 1;
+  repeated DnsProof dns = 2;
+  repeated Http01 http = 3;
+}
+
+message Proved {
+  string certificate = 1;
+}
+
+// A connection arrived for a host that wakes its machine while the machine is
+// hibernated: the ingress node that holds the host asks that it is woken, as
+// a caller of machine.wake would.
+message WakeForHost {
+  string host = 1;
+  string machine = 2;
+}
+
+// What the disk holds cannot be vouched for: a layer it shares names a
+// place in the pool that another layer holds.
+message DiskInDoubt {
+  string disk = 1;
+}
+
+// The machine is not hibernated, or it is waking already.
+message NotHibernated {
+  string machine = 1;
+}
+
+// The host does not wake that machine: it does not wake, or it points at
+// another machine or at nothing.
+message HostDoesNotWake {
+  string host = 1;
+  string machine = 2;
+}
+
+// Only the worker that has a volume reports what is written to it.
+message NotItsVolume {
+  string volume = 1;
+  string node = 2;
+}
+
+// From rules 9: a disk or a point is pinned, to the workers named or to
+// every worker of its architecture when none is, or pinned no longer.
+// Pinning one that is pinned already pins it to what this change says;
+// unpinning one that is not leaves it as it is.
+message Pin {
+  oneof thing {
+    string disk = 1;
+    string point = 2;
+  }
+  bool pinned = 3;
+  repeated string to = 4;
+}
+
+// From rules 9: what a worker has on its own disk of what is pinned to it,
+// as it said it: the layers it has whole, and those it has not all of yet,
+// with the room its disk is short of for each when that is why. A point's
+// state is named as its state layer.
+message PinnedSaid {
+  string node = 1;
+  repeated StoredLayerName whole = 2;
+  repeated PinLacking lacking = 3;
+}
+
+message PinLacking {
+  StoredLayerName layer = 1;
+  optional uint64 lacks = 2;
+}

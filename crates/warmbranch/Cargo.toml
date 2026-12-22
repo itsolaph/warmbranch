@@ -1,0 +1,30 @@
+[package]
+name = "warmbranch"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "WarmBranch coordinator CLI, SQLite WAL intent journal, and wake-on-SQL TCP proxy for live memory-preserving PostgreSQL branching on Virtax."
+
+[dependencies]
+anyhow.workspace = true
+bytes.workspace = true
+clap.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+prost.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tokio-util.workspace = true
+tonic.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+warmbranch-proto.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

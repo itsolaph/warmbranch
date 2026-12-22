@@ -1,0 +1,109 @@
+syntax = "proto3";
+
+package virtax.machine;
+
+message Block {
+  string name = 1;
+  string volume = 2;
+}
+
+message Net {
+  string name = 1;
+  string address = 2;
+}
+
+message Boot {
+  enum By {
+    BY_KERNEL = 0;
+    BY_FIRMWARE = 1;
+  }
+  By by = 1;
+  string block = 2;
+}
+
+message Most {
+  uint32 cpus = 1;
+  uint64 memory = 2;
+}
+
+message Machine {
+  string id = 1;
+  uint32 cpus = 5;
+  uint64 memory = 6;
+  Most most = 7;
+  repeated Block blocks = 2;
+  Boot boot = 3;
+  repeated Net nets = 4;
+}
+
+enum Architecture {
+  ARCHITECTURE_X86_64 = 0;
+  ARCHITECTURE_ARM64 = 1;
+}
+
+// From rules 8: an arm64 machine's interrupt controller. GIC_V3 is a GICv3
+// with its ITS, GIC_V2 a GICv2 with no ITS, for a machine of at most 8
+// processors.
+enum InterruptController {
+  INTERRUPT_CONTROLLER_GIC_V3 = 0;
+  INTERRUPT_CONTROLLER_GIC_V2 = 1;
+}
+
+enum Phase {
+  PHASE_STOPPED = 0;
+  PHASE_RUNNING = 1;
+  PHASE_PAUSED = 2;
+  PHASE_HIBERNATED = 3;
+}
+
+message NoBootBlock {
+  string block = 1;
+}
+
+message NoSuchMachine {
+  string machine = 1;
+}
+
+message WrongPhase {
+  Phase phase = 1;
+  optional Phase toward = 2;
+}
+
+message NameInUse {
+  string name = 1;
+}
+
+message NoSuchDevice {
+  string name = 1;
+}
+
+message NotAStep {
+  uint64 below = 1;
+  optional uint64 above = 2;
+}
+
+message NotASignal {
+  string signal = 1;
+}
+
+message OverMost {
+  Most most = 1;
+}
+
+message WrongFittings {}
+
+message NoTap {
+  string net = 1;
+}
+
+message BootBlockStays {
+  string block = 1;
+}
+
+message CannotStart {
+  string why = 1;
+}
+
+message CannotSave {
+  string why = 1;
+}

@@ -1,0 +1,222 @@
+syntax = "proto3";
+
+package virtax.control.machine;
+
+import "virtax/cluster/cluster.proto";
+import "virtax/machine/machine.proto";
+import "virtax/machine/model.proto";
+
+service Machine {
+  rpc Create(CreateRequest) returns (virtax.cluster.Placed);
+  rpc Get(GetRequest) returns (virtax.cluster.Placed);
+  rpc List(ListRequest) returns (ListAnswer);
+  rpc Update(UpdateRequest) returns (virtax.cluster.Placed);
+  rpc Remove(RemoveRequest) returns (RemoveAnswer);
+  rpc Start(StartRequest) returns (virtax.cluster.Wanted);
+  rpc Stop(StopRequest) returns (virtax.cluster.Wanted);
+  rpc Pause(PauseRequest) returns (virtax.cluster.Wanted);
+  rpc Resume(ResumeRequest) returns (virtax.cluster.Wanted);
+  rpc Hibernate(HibernateRequest) returns (virtax.cluster.Wanted);
+  rpc Wake(WakeRequest) returns (virtax.cluster.Wanted);
+  rpc Capture(CaptureRequest) returns (virtax.machine.Point);
+  rpc Move(MoveRequest) returns (virtax.cluster.Placed);
+  rpc Back(BackRequest) returns (virtax.cluster.Placed);
+  rpc Resize(ResizeRequest) returns (virtax.cluster.Placed);
+  rpc Plug(PlugRequest) returns (virtax.cluster.Placed);
+  rpc Unplug(UnplugRequest) returns (virtax.cluster.Placed);
+  rpc Egress(EgressRequest) returns (virtax.cluster.Placed);
+  rpc Names(NamesRequest) returns (virtax.cluster.Placed);
+  rpc Console(stream ConsoleRequest) returns (stream Chunk);
+  rpc Moving(MovingRequest) returns (stream MoveProgress);
+}
+
+message Chunk {
+  bytes bytes = 1;
+}
+
+message CreateRequest {
+  virtax.machine.Start start = 1;
+  virtax.machine.Described described = 2;
+  repeated virtax.machine.Device devices = 3;
+  optional string on = 4;
+  reserved 5;
+  reserved "idle";
+}
+
+message GetRequest {
+  string machine = 1;
+}
+
+message ListRequest {
+  optional string on = 1;
+  optional virtax.machine.Phase phase = 2;
+  optional virtax.machine.Kind kind = 3;
+  optional string network = 4;
+  optional string disk = 5;
+  virtax.machine.Matching matching = 6;
+}
+
+message ListAnswer {
+  repeated virtax.cluster.Placed machines = 1;
+}
+
+message UpdateRequest {
+  string machine = 1;
+  virtax.machine.Described described = 2;
+}
+
+message RemoveRequest {
+  string machine = 1;
+}
+
+message RemoveAnswer {
+  string removed = 1;
+  // The disks the machine had as blocks, its boot disk first: they stay.
+  repeated string left = 2;
+}
+
+message StartRequest {
+  string machine = 1;
+}
+
+message StopRequest {
+  string machine = 1;
+  optional bool force = 2;
+  optional uint64 grace = 3;
+}
+
+message PauseRequest {
+  string machine = 1;
+}
+
+message ResumeRequest {
+  string machine = 1;
+}
+
+message HibernateRequest {
+  string machine = 1;
+}
+
+message WakeRequest {
+  string machine = 1;
+}
+
+message NotBuilt {
+  string what = 1;
+}
+
+message CaptureRequest {
+  string machine = 1;
+  virtax.machine.Described described = 2;
+}
+
+message MoveRequest {
+  string machine = 1;
+  optional string to = 2;
+  // Milliseconds.
+  optional int64 held_still_at_most = 3;
+}
+
+message ResizeRequest {
+  string machine = 1;
+  optional uint32 cpus = 2;
+  optional uint64 memory = 3;
+}
+
+message PlugRequest {
+  string machine = 1;
+  virtax.machine.Device device = 2;
+}
+
+message UnplugRequest {
+  string machine = 1;
+  string name = 2;
+}
+
+message NamesRequest {
+  string machine = 1;
+  string net = 2;
+  repeated string names = 3;
+}
+
+message EgressRequest {
+  string machine = 1;
+  string net = 2;
+  virtax.machine.Egress egress = 3;
+}
+
+message ConsoleRequest {
+  oneof request {
+    string machine = 1;
+    Chunk typed = 2;
+  }
+}
+
+message NotASpan {
+  int64 held_still_at_most = 1;
+}
+
+message BackRequest {
+  string machine = 1;
+  // The caller has made sure the worker the machine moved to does not run
+  // it, although that worker has not said so.
+  optional bool silent = 2;
+}
+
+// The answer when a machine is to be brought back and no worker holds it
+// still for a move the cluster agreed to.
+message NotArriving {
+  string machine = 1;
+}
+
+// The answer when the worker the machine moved to is silent: nobody can know
+// that it does not run the machine.
+message NotHeard {
+  string machine = 1;
+  string on = 2;
+}
+
+// The answer when the worker the machine moved to answers, but can neither
+// say yet whether it runs the machine nor keep from running it; asked again a
+// little later, it can.
+message NotSettled {
+  string machine = 1;
+  string on = 2;
+}
+
+// The answer to an operation whose change only newer rules know, while the
+// cluster has not agreed to those rules.
+message RulesNotAgreed {
+  uint32 needs = 1;
+  uint32 agreed = 2;
+  repeated string waits_for = 3;
+}
+
+message MovingRequest {
+  string machine = 1;
+}
+
+// How a move is going, as the worker the machine is leaving tells it.
+message MoveProgress {
+  enum Step {
+    STEP_PREPARING = 0;
+    STEP_COPYING_MEMORY = 1;
+    STEP_SWITCHING_OVER = 2;
+    STEP_DONE = 3;
+    STEP_FAILED = 4;
+  }
+  string machine = 1;
+  string from = 2;
+  string to = 3;
+  Step step = 4;
+  // Which round of its memory has just been sent, from 0.
+  optional uint32 round = 5;
+  // Bytes of memory still to send. It falls as rounds go by, and rises when
+  // the machine writes faster than it is copied.
+  optional uint64 remaining = 6;
+  // Milliseconds the machine was held still for the switch, once it has been.
+  optional uint64 held_still = 7;
+  // In plain words, why it failed: the words the cluster's events give for a
+  // move that is called off.
+  optional string why = 8;
+}

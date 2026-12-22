@@ -1,0 +1,60 @@
+syntax = "proto3";
+
+package virtax.control.zone;
+
+import "virtax/cluster/ingress.proto";
+import "virtax/machine/model.proto";
+
+service Zone {
+  rpc Create(CreateRequest) returns (virtax.cluster.Zone);
+  rpc Get(GetRequest) returns (virtax.cluster.Zone);
+  rpc List(ListRequest) returns (ListAnswer);
+  rpc Update(UpdateRequest) returns (virtax.cluster.Zone);
+  rpc Set(SetRequest) returns (virtax.cluster.Zone);
+  rpc Unset(UnsetRequest) returns (virtax.cluster.Zone);
+  rpc Remove(RemoveRequest) returns (RemoveAnswer);
+}
+
+message CreateRequest {
+  string domain = 1;
+  virtax.machine.Described described = 2;
+}
+
+message GetRequest {
+  string zone = 1;
+}
+
+message ListRequest {
+  virtax.machine.Matching matching = 1;
+}
+
+message ListAnswer {
+  repeated virtax.cluster.Zone zones = 1;
+}
+
+message UpdateRequest {
+  string zone = 1;
+  virtax.machine.Described described = 2;
+}
+
+message SetRequest {
+  string zone = 1;
+  string name = 2;
+  virtax.cluster.RecordKind kind = 3;
+  repeated string values = 4;
+  uint64 ttl = 5;
+}
+
+message UnsetRequest {
+  string zone = 1;
+  string name = 2;
+  virtax.cluster.RecordKind kind = 3;
+}
+
+message RemoveRequest {
+  string zone = 1;
+}
+
+message RemoveAnswer {
+  string removed = 1;
+}

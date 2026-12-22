@@ -1,0 +1,47 @@
+{
+  "scale": 15,
+  "database_size_bytes": 243283635,
+  "source_buffers": 28717,
+  "warm_branch": {
+    "create_to_sql_ms": 1069,
+    "buffers_before_first_query": 28717,
+    "postmaster_preserved": true,
+    "first_lookup_5k": {
+      "execution_ms": 470.267,
+      "shared_hit": 20003,
+      "shared_read": 0
+    },
+    "second_lookup_5k": {
+      "execution_ms": 32.678,
+      "shared_hit": 20003,
+      "shared_read": 0
+    },
+    "pgbench_select_tps": 10002.650702
+  },
+  "cold_disk_branch": {
+    "create_to_sql_ms": 2665,
+    "buffers_before_first_query": 0,
+    "postmaster_preserved": false,
+    "first_lookup_5k": {
+      "execution_ms": 1920.419,
+      "shared_hit": 11227,
+      "shared_read": 8776
+    },
+    "second_lookup_5k": {
+      "execution_ms": 27.949,
+      "shared_hit": 20003,
+      "shared_read": 0
+    },
+    "pgbench_select_tps": 5604.501536
+  },
+  "hibernate_ms": 445,
+  "wake_to_sql_ms": 694,
+  "post_wake_lookup_5k": {
+    "execution_ms": 493.207,
+    "shared_hit": 20003,
+    "shared_read": 0
+  },
+  "post_wake_buffers": 28717,
+  "cluster_ram_used_before_bytes": 3429322752,
+  "cluster_ram_used_peak_bytes": 3429322752
+}

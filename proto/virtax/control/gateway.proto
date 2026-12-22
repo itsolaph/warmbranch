@@ -1,0 +1,87 @@
+syntax = "proto3";
+
+package virtax.control.gateway;
+
+import "virtax/cluster/ingress.proto";
+import "virtax/machine/model.proto";
+
+service Gateway {
+  rpc Create(CreateRequest) returns (virtax.cluster.Gateway);
+  rpc Get(GetRequest) returns (virtax.cluster.Gateway);
+  rpc List(ListRequest) returns (ListAnswer);
+  rpc Update(UpdateRequest) returns (virtax.cluster.Gateway);
+  rpc Point(PointRequest) returns (virtax.cluster.Gateway);
+  rpc Allow(AllowRequest) returns (virtax.cluster.Gateway);
+  rpc Authorize(AuthorizeRequest) returns (virtax.cluster.SshKey);
+  rpc Revoke(RevokeRequest) returns (RevokeAnswer);
+  rpc Remove(RemoveRequest) returns (RemoveAnswer);
+}
+
+message GatewayKey {
+  string key = 1;
+  repeated string users = 2;
+  optional string name = 3;
+}
+
+message CreateRequest {
+  string range = 1;
+  optional string address = 2;
+  virtax.machine.PortOrRange port = 3;
+  optional string to = 4;
+  virtax.machine.AddressBlocks from = 5;
+  repeated GatewayKey keys = 6;
+  virtax.machine.Described described = 7;
+}
+
+message GetRequest {
+  string gateway = 1;
+}
+
+message ListRequest {
+  optional string range = 1;
+  optional string machine = 2;
+  virtax.machine.Matching matching = 3;
+}
+
+message ListAnswer {
+  repeated virtax.cluster.Gateway gateways = 1;
+}
+
+message UpdateRequest {
+  string gateway = 1;
+  virtax.machine.Described described = 2;
+}
+
+message PointRequest {
+  string gateway = 1;
+  optional string to = 2;
+}
+
+message AllowRequest {
+  string gateway = 1;
+  virtax.machine.AddressBlocks from = 2;
+}
+
+message AuthorizeRequest {
+  string gateway = 1;
+  string key = 2;
+  repeated string users = 3;
+  virtax.machine.Described described = 4;
+}
+
+message RevokeRequest {
+  string gateway = 1;
+  string key = 2;
+}
+
+message RevokeAnswer {
+  string revoked = 1;
+}
+
+message RemoveRequest {
+  string gateway = 1;
+}
+
+message RemoveAnswer {
+  string removed = 1;
+}

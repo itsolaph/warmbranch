@@ -1,0 +1,15 @@
+FROM rust:1-alpine AS builder
+RUN apk add --no-cache musl-dev gcc
+WORKDIR /src
+COPY Cargo.toml Cargo.lock* ./
+COPY proto ./proto
+COPY crates ./crates
+RUN cargo build --release --target x86_64-unknown-linux-musl -p warmbranch-host -p warmbranch-guest -p warmbranch
+
+FROM scratch AS host
+COPY --from=builder /src/target/x86_64-unknown-linux-musl/release/warmbranch-host /bin/warmbranch-host
+ENTRYPOINT ["/bin/warmbranch-host"]
+
+FROM scratch AS guest
+COPY --from=builder /src/target/x86_64-unknown-linux-musl/release/warmbranch-guest /bin/warmbranch-guest
+ENTRYPOINT ["/bin/warmbranch-guest"]

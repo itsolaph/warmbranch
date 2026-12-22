@@ -1,0 +1,115 @@
+syntax = "proto3";
+
+package virtax.cluster;
+
+import "virtax/cluster/cluster.proto";
+
+service Replica {
+  rpc Learn(LearnRequest) returns (LearnAnswer);
+  rpc Restore(RestoreRequest) returns (RestoreAnswer);
+  // From rules 5: the state sent row by row, a piece at a time.
+  rpc RestoreRows(stream RestorePiece) returns (RestoreAnswer);
+  rpc Vote(VoteRequest) returns (VoteAnswer);
+}
+
+message LearnRequest {
+  repeated Agreed changes = 1;
+  bytes raft = 2;
+  // The entries to append, each a CompactEntry behind its marker, sent only
+  // to a node that said it reads them (LearnAnswer.reads_compact) once the
+  // sender has rules 3 agreed: raft then carries none of its own.
+  repeated bytes entries = 3;
+}
+
+message LearnAnswer {
+  uint64 at = 1;
+  bytes raft = 2;
+  // This node reads entries sent in LearnRequest.entries.
+  bool reads_compact = 3;
+}
+
+// An agreed entry in the form rules 3 keep and send: its position, and the
+// change's own encoded bytes with who proposed it and its trace; openraft's
+// own entries as they are.
+message CompactEntry {
+  uint64 term = 1;
+  uint64 leader = 2;
+  uint64 index = 3;
+  oneof payload {
+    Blank blank = 4;
+    Proposed proposed = 5;
+    // openraft's membership, in openraft's own JSON.
+    bytes membership = 6;
+  }
+  message Blank {}
+  message Proposed {
+    string from = 1;
+    bytes change = 2;
+    TraceContext trace = 3;
+  }
+}
+
+message RestoreRequest {
+  // The agreed state as the sender keeps it, passed on untouched: on the wire
+  // the same as the State message the builds before sent here, so either
+  // reads the other's.
+  bytes state = 1;
+  uint64 at = 2;
+  bytes raft = 3;
+}
+
+// One piece of a state sent row by row: the header first, then the rows of
+// each kind kept row by row in the order of their keys, kind by kind, and the
+// rest as the row "rest" of the kind "#meta", in pieces of at most a mebibyte;
+// the trailer last.
+message RestorePiece {
+  oneof piece {
+    RestoreHeader header = 1;
+    RestoredRows rows = 2;
+    RestoreTrailer trailer = 3;
+  }
+}
+
+message RestoreHeader {
+  // The sender's vote and the snapshot's meta, as RestoreRequest.raft.
+  bytes raft = 1;
+  uint64 at = 2;
+  uint32 rules = 3;
+}
+
+message RestoredRows {
+  repeated RestoredRow rows = 1;
+}
+
+message RestoredRow {
+  string kind = 1;
+  bytes key = 2;
+  bytes record = 3;
+}
+
+message RestoreTrailer {
+  repeated RestoredCount counts = 1;
+  // SHA-256 over every row sent, in order: each of kind, key and record as
+  // its length (eight bytes, big-endian) and its bytes.
+  bytes sha256 = 2;
+}
+
+message RestoredCount {
+  string kind = 1;
+  uint64 rows = 2;
+}
+
+message RestoreAnswer {
+  uint64 at = 1;
+  bytes raft = 2;
+}
+
+message VoteRequest {
+  Control for = 1;
+  bytes raft = 2;
+}
+
+message VoteAnswer {
+  bool granted = 1;
+  bytes raft = 2;
+}

@@ -1,0 +1,35 @@
+syntax = "proto3";
+
+package virtax.cluster;
+
+import "virtax/cluster/cluster.proto";
+
+// What a worker answers the host services it runs, on the socket it names to each with --worker=.
+service Hosted {
+  // The machine on this worker that has the address; NoSuchCaller when none has.
+  rpc WhoIs(WhoIsRequest) returns (Placed);
+  // One call to a guest service of a machine on this worker: the first message starts it,
+  // the rest carry what is said; NoSuchCaller when the machine is not on this worker.
+  rpc Call(stream HostedCallRequest) returns (stream HostedChunk);
+}
+
+message WhoIsRequest {
+  string address = 1;
+}
+
+message HostedCallStart {
+  string machine = 1;
+  string service = 2;
+  string method = 3;
+}
+
+message HostedChunk {
+  bytes bytes = 1;
+}
+
+message HostedCallRequest {
+  oneof request {
+    HostedCallStart start = 1;
+    HostedChunk chunk = 2;
+  }
+}

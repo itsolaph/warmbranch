@@ -1,0 +1,48 @@
+syntax = "proto3";
+
+package virtax.cluster;
+
+import "virtax/machine/model.proto";
+
+message HostService {
+  message Variable {
+    oneof value {
+      string text = 1;
+      virtax.machine.SecretRef secret = 2;
+    }
+  }
+
+  string name = 1;
+  string at = 2;
+  string image = 3;
+  repeated string command = 4;
+  repeated string args = 5;
+  optional string config = 6;
+  map<string, Variable> variables = 7;
+}
+
+enum Hook {
+  HOOK_BEFORE_CAPTURE = 0;
+  HOOK_AFTER_START_FROM_POINT = 1;
+  HOOK_AFTER_WAKE = 2;
+}
+
+message GuestService {
+  string name = 1;
+  string image = 2;
+  repeated string command = 3;
+  repeated Hook hooks = 4;
+  optional string keeps = 5;
+}
+
+message NoSuchHostService {
+  string service = 1;
+}
+
+message NoSuchGuestService {
+  string service = 1;
+}
+
+message NoSuchCaller {
+  string address = 1;
+}

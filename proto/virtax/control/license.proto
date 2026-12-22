@@ -1,0 +1,76 @@
+syntax = "proto3";
+
+package virtax.control.license;
+
+import "google/protobuf/timestamp.proto";
+
+service License {
+  rpc Install(InstallRequest) returns (LicenseSeen);
+  rpc Get(GetRequest) returns (LicenseSeen);
+  rpc Remove(RemoveRequest) returns (LicenseSeen);
+}
+
+enum Feature {
+  FEATURE_USAGE_REPORTS_OPT_OUT = 0;
+}
+
+enum Terms {
+  TERMS_NONCOMMERCIAL = 0;
+  TERMS_SMALL_COMPANY = 1;
+  TERMS_EVALUATION = 2;
+  TERMS_COMMERCIAL = 3;
+}
+
+enum Rejection {
+  REJECTION_NOT_A_LICENSE = 0;
+  REJECTION_NEWER_FORMAT = 1;
+  REJECTION_UNKNOWN_KEY = 2;
+  REJECTION_BAD_SIGNATURE = 3;
+  REJECTION_OTHER_CLUSTER = 4;
+  REJECTION_BAD_DATES = 5;
+  REJECTION_UNBOUND_EVALUATION = 6;
+}
+
+message LicenseNamed {
+  string id = 1;
+  string licensee = 2;
+  google.protobuf.Timestamp issued = 3;
+  google.protobuf.Timestamp expires = 4;
+  uint32 grace = 5;
+  optional string cluster = 6;
+  repeated Feature features = 7;
+  optional Terms terms = 8;
+}
+
+message LicenseSeen {
+  message Unheld {}
+  message Held {
+    LicenseNamed license = 1;
+  }
+  message Refused {
+    Rejection why = 1;
+  }
+  optional string cluster = 1;
+  oneof state {
+    Unheld none = 2;
+    Held valid = 3;
+    Held expiring_soon = 4;
+    Held grace = 5;
+    Held expired = 6;
+    Refused rejected = 7;
+  }
+}
+
+message InstallRequest {
+  string text = 1;
+}
+
+message GetRequest {}
+
+message RemoveRequest {}
+
+message NotTaken {
+  Rejection why = 1;
+}
+
+message NoLicense {}

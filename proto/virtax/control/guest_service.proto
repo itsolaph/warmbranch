@@ -1,0 +1,20 @@
+syntax = "proto3";
+
+package virtax.control.guest_service;
+
+import "virtax/cluster/services.proto";
+
+service GuestService {
+  rpc Get(GetRequest) returns (virtax.cluster.GuestService);
+  rpc List(ListRequest) returns (ListAnswer);
+}
+
+message GetRequest {
+  string service = 1;
+}
+
+message ListRequest {}
+
+message ListAnswer {
+  repeated virtax.cluster.GuestService guest_services = 1;
+}

@@ -1,0 +1,689 @@
+syntax = "proto3";
+
+package virtax.cluster;
+
+import "google/protobuf/timestamp.proto";
+import "virtax/machine/machine.proto";
+import "virtax/machine/model.proto";
+import "virtax/cluster/ingress.proto";
+import "virtax/cluster/access.proto";
+import "virtax/cluster/storage.proto";
+import "virtax/cluster/changes.proto";
+
+message Control {
+  string name = 1;
+  string at = 2;
+  optional string build = 3;
+  optional string held = 4;
+  // The rules this control node's build can apply, once it has said.
+  Applies applies = 5;
+  // How many processors and how much memory its host has, once it has said.
+  optional uint32 cpus = 6;
+  optional uint64 memory_total = 7;
+  // From rules 8: what its host has, once it has said.
+  optional virtax.machine.Has has = 8;
+}
+
+message Ingress {
+  string name = 1;
+  string at = 2;
+}
+
+message Worker {
+  string name = 1;
+  string at = 2;
+}
+
+message Learner {
+  oneof kind {
+    Ingress ingress = 1;
+    Worker worker = 2;
+  }
+}
+
+message Node {
+  oneof kind {
+    Control control = 1;
+    Ingress ingress = 2;
+    Worker worker = 3;
+  }
+}
+
+enum Membership {
+  MEMBERSHIP_SERVING = 0;
+  MEMBERSHIP_DRAINING = 1;
+  MEMBERSHIP_DRAINED = 2;
+}
+
+enum Placement {
+  PLACEMENT_INCLUDED = 0;
+  PLACEMENT_EXCLUDED = 1;
+}
+
+enum Health {
+  HEALTH_ALIVE = 0;
+  HEALTH_DEAD = 1;
+}
+
+message Member {
+  Learner node = 1;
+  Membership membership = 2;
+  optional Placement placement = 3;
+  Health health = 4;
+  optional string build = 7;
+  optional uint32 cpus = 5;
+  optional uint64 memory_total = 6;
+  optional uint64 memory_in_use = 8;
+  optional uint64 memory_given = 9;
+  Overcommit overcommit = 10;
+  optional uint64 memory_reclaimable = 11;
+  optional uint64 memory_put_away = 12;
+  optional uint64 put_away_room = 13;
+  optional uint64 pool = 14;
+  optional uint64 pool_free = 15;
+  optional string held = 16;
+  optional uint64 disk = 17;
+  optional uint64 disk_used = 18;
+  optional uint64 disk_unpushed = 19;
+  optional uint64 disk_cached = 20;
+  // The rules the member's build can apply, as it last said.
+  Applies applies = 21;
+  // From rules 7: the endpoint the worker's host has in a fabric, as the
+  // worker last said; none on a worker whose host has none.
+  optional EndpointSeen endpoint = 22;
+  // From rules 8: what the member's host has, as it last said; a worker
+  // that has not said is x86-64.
+  optional virtax.machine.Has has = 23;
+}
+
+message WorkerPool {
+  repeated PoolStretch stretches = 1;
+  uint64 segment = 2;
+}
+
+message Change {
+  reserved 29, 107;
+  reserved "idle_machine";
+  oneof change {
+    Reported reported = 1;
+    JoinNode join = 2;
+    DrainNode drain = 3;
+    ExcludeNode exclude = 4;
+    IncludeNode include = 5;
+    LeaveNode leave = 6;
+    UndrainNode undrain = 7;
+    FoundHealth health = 8;
+    LeaderElected leader_elected = 9;
+    CreateNetwork create_network = 10;
+    UpdateNetwork update_network = 11;
+    RemoveNetwork remove_network = 12;
+    CreateDisk create_disk = 13;
+    DiskFromImage disk_from_image = 14;
+    DiskFromUrl disk_from_url = 15;
+    CopyDisk copy_disk = 16;
+    GrowDisk grow_disk = 17;
+    UpdateDisk update_disk = 18;
+    RemoveDisk remove_disk = 19;
+    CreateMachine create_machine = 20;
+    UpdateMachine update_machine = 21;
+    RemoveMachine remove_machine = 22;
+    StartMachine start_machine = 23;
+    StopMachine stop_machine = 24;
+    PauseMachine pause_machine = 25;
+    ResumeMachine resume_machine = 26;
+    HibernateMachine hibernate_machine = 27;
+    WakeMachine wake_machine = 28;
+    CaptureMachine capture_machine = 30;
+    MoveMachine move_machine = 31;
+    ResizeMachine resize_machine = 32;
+    PlugDevice plug_device = 33;
+    UnplugDevice unplug_device = 34;
+    SetEgress set_egress = 35;
+    SetEnvironment set_environment = 36;
+    SetServices set_services = 37;
+    UpdatePoint update_point = 38;
+    RemovePoint remove_point = 39;
+    CreateStore create_store = 40;
+    UpdateStore update_store = 41;
+    SetSecret set_secret = 42;
+    SetAllSecrets set_all_secrets = 43;
+    RemoveSecret remove_secret = 44;
+    RemoveStore remove_store = 45;
+    CreateKey create_key = 46;
+    UpdateKey update_key = 47;
+    RevokeKey revoke_key = 48;
+    StartSession start_session = 49;
+    SignOut sign_out = 50;
+    AllocatePort allocate_port = 60;
+    UpdatePort update_port = 61;
+    PointPort point_port = 62;
+    AllowPort allow_port = 63;
+    ReleasePort release_port = 64;
+    CreateGateway create_gateway = 65;
+    UpdateGateway update_gateway = 66;
+    PointGateway point_gateway = 67;
+    AllowGateway allow_gateway = 68;
+    AuthorizeSshKey authorize_ssh_key = 69;
+    RevokeSshKey revoke_ssh_key = 70;
+    RemoveGateway remove_gateway = 71;
+    CreateHost create_host = 72;
+    UpdateHost update_host = 73;
+    PointHost point_host = 74;
+    CertifyHost certify_host = 75;
+    AllowHost allow_host = 76;
+    ProxyHost proxy_host = 77;
+    RemoveHost remove_host = 78;
+    CreateZone create_zone = 79;
+    UpdateZone update_zone = 80;
+    SetRecord set_record = 81;
+    UnsetRecord unset_record = 82;
+    RemoveZone remove_zone = 83;
+    ZoneDelegated zone_delegated = 96;
+    HostResolved host_resolved = 98;
+    BeginSignIn begin_sign_in = 99;
+    TakeSignIn take_sign_in = 100;
+    Pair pair = 101;
+    ApprovePairing approve_pairing = 102;
+    TakePairing take_pairing = 103;
+    SetNames set_names = 104;
+    Built built = 106;
+    Capacity capacity = 105;
+    CreateCredential create_credential = 108;
+    UpdateCredential update_credential = 109;
+    RemoveCredential remove_credential = 110;
+    NodeHeld node_held = 111;
+    CertificateOrdered certificate_ordered = 112;
+    Switch switch = 113;
+    WakeForHost wake_for_host = 114;
+    ReportedMany reported_many = 115;
+    SetOwnNames set_own_names = 97;
+    GivenCertificate given_certificate = 84;
+    IssueCertificate issue_certificate = 85;
+    UpdateCertificate update_certificate = 86;
+    RenewCertificate renew_certificate = 87;
+    RemoveCertificate remove_certificate = 88;
+    HoldAddresses hold_addresses = 90;
+    CertificateIssued certificate_issued = 91;
+    CertificateFailed certificate_failed = 92;
+    AcmeAccount acme_account = 93;
+    Prove prove = 94;
+    Proved proved = 95;
+    RaiseRules raise_rules = 116;
+    BringBack bring_back = 117;
+    Identify identify = 118;
+    SetLicense set_license = 119;
+    EndpointSaid endpoint_said = 120;
+    HasSaid has_said = 121;
+    Pin pin = 122;
+    PinnedSaid pinned_said = 123;
+  }
+}
+
+message TraceContext {
+  string traceparent = 1;
+  optional string tracestate = 2;
+}
+
+message Agreed {
+  Change change = 1;
+  uint64 at = 2;
+  optional TraceContext trace = 3;
+}
+
+message Arriving {
+  // The worker the machine came from, which holds it still.
+  string from = 1;
+}
+
+message Placed {
+  string id = 1;
+  virtax.machine.Shape shape = 2;
+  virtax.machine.Inside inside = 3;
+  oneof ended {
+    int32 code = 4;
+    string signal = 5;
+  }
+  reserved 6;
+  reserved "idle";
+  optional string on = 7;
+  virtax.machine.Phase phase = 8;
+  virtax.machine.Phase wanted = 9;
+  string name = 10;
+  map<string, string> labels = 11;
+  repeated string tags = 12;
+  google.protobuf.Timestamp made = 13;
+  optional string from = 14;
+  optional string waiting = 17;
+  optional string moving = 15;
+  optional uint64 gently = 16;
+  optional LastCalledOff called_off = 18;
+  // The longest the machine may be held still for the switch of the move
+  // under way, in milliseconds, when the move asked for a span of its own.
+  optional uint64 held_still_at_most = 19;
+  // There from the change that moved the machine to the worker it is on
+  // until that worker says it runs, or is paused, there: the worker it came
+  // from still holds it still, whole. Under the second rules.
+  optional Arriving arriving = 20;
+  // From rules 8: what the machine needs of a worker, fixed when it was
+  // made; x86-64 when absent, as for every machine made before rules 8.
+  optional virtax.machine.Needs needs = 21;
+}
+
+// The last move or hibernation of a machine that was called off, why and
+// when, as the machine shows it.
+message LastCalledOff {
+  Doing doing = 1;
+  string why = 2;
+  google.protobuf.Timestamp at = 3;
+}
+
+// What a worker was doing for a machine when it called it off.
+enum Doing {
+  DOING_MOVE = 0;
+  DOING_HIBERNATION = 1;
+  DOING_START = 2;
+}
+
+// The last move or hibernation of a machine that was called off, and why;
+// times counts them, so that each one is told.
+message CalledOff {
+  Doing doing = 1;
+  string why = 2;
+  uint64 times = 3;
+  google.protobuf.Timestamp at = 4;
+}
+
+message Wanted {
+  string machine = 1;
+  virtax.machine.Phase wanted = 2;
+  optional uint64 gently = 3;
+}
+
+message Transition {
+  string machine = 1;
+  virtax.machine.Phase to = 2;
+  string on = 3;
+}
+
+message State {
+  repeated Member members = 1;
+  repeated Placed machines = 2;
+  repeated KeptNetwork networks = 3;
+  repeated virtax.machine.Disk disks = 4;
+  repeated virtax.machine.Point points = 5;
+  repeated Range ranges = 6;
+  repeated PublicPort ports = 7;
+  repeated KeptGateway gateways = 8;
+  repeated Host hosts = 9;
+  repeated Zone zones = 10;
+  repeated KeptCertificate certificates = 11;
+  repeated OwnName own_names = 25;
+  repeated KeptStore stores = 12;
+  repeated KeptKey keys = 13;
+  repeated Http01 challenges = 14;
+  repeated AcmeAccount accounts = 24;
+  repeated Volume volumes = 15;
+  repeated Segment segments = 16;
+  repeated StoredLayer layers = 17;
+  repeated PointTaken taken = 18;
+  repeated MachineRegion regions = 19;
+  repeated KeptSession sessions = 20;
+  repeated Person people = 43;
+  repeated SignInAttempt attempts = 26;
+  repeated WaitingPairing pairings = 27;
+  repeated Making making = 21;
+  repeated ImageLayer images = 22;
+  uint64 image_names = 28;
+  repeated Listener listeners = 23;
+  map<string, string> control_builds = 30;
+  repeated ReportsUpTo reported = 29;
+  map<string, string> carried = 31;
+  map<string, string> point_on = 32;
+  reserved 33;
+  repeated KeptCredential credentials = 34;
+  map<string, WorkerPool> pools = 35;
+  map<string, uint64> pool_sizes = 36;
+  // The last move or hibernation of each machine that was called off, by
+  // machine id: the cluster's own record, from which the events tell it.
+  map<string, CalledOff> called_off = 37;
+  // The worker a start or wake named, by machine id, while the machine waits
+  // for its disk to be let go by another worker.
+  map<string, string> asked_on = 38;
+  // The rules every node applies changes by, from the change that raised
+  // them on; 0, in a state from before there were numbered rules, is the
+  // first rules, 1.
+  uint32 rules = 39;
+  // What each control node's build applies, by name, as it said.
+  map<string, Applies> control_applies = 40;
+  // From rules 5, the number each member was taken in under: the order the
+  // nodes joined in, kept beside the members and never in them.
+  repeated TakenIn members_taken = 41;
+  // From rules 5, the last number given for each kind taken in under one,
+  // by the kind's field.
+  repeated Counter counted = 42;
+  // From rules 5, the number each network was taken in under, kept beside
+  // the networks and never in them.
+  repeated TakenIn networks_taken = 45;
+  // From rules 5, the number each public port was taken in under, kept
+  // beside the ports and never in them.
+  repeated TakenIn ports_taken = 46;
+  // From rules 5, the number each gateway was taken in under, kept beside
+  // the gateways and never in them.
+  repeated TakenIn gateways_taken = 47;
+  // From rules 5, the number each machine was taken in under: the order the
+  // machines were made in, kept beside the machines and never in them.
+  repeated TakenIn machines_taken = 48;
+  // From rules 5, the number each of the hosts was taken in under, kept
+  // beside them and never in them.
+  repeated TakenIn hosts_taken = 60;
+  // From rules 5, the number each of the zones was taken in under, kept
+  // beside them and never in them.
+  repeated TakenIn zones_taken = 61;
+  // From rules 5, the number each of the certificates was taken in under, kept
+  // beside them and never in them.
+  repeated TakenIn certificates_taken = 62;
+  // From rules 5, the number each of the stores was taken in under, kept
+  // beside them and never in them.
+  repeated TakenIn stores_taken = 63;
+  // From rules 5, the number each of the keys was taken in under, kept
+  // beside them and never in them.
+  repeated TakenIn keys_taken = 64;
+  // From rules 5, the number each of the credentials was taken in under, kept
+  // beside them and never in them.
+  repeated TakenIn credentials_taken = 65;
+  // From rules 5, the number each point was taken in under: the order the
+  // points were captured in, kept beside the points and never in them.
+  repeated TakenIn points_taken = 44;
+  // From rules 5, the number each of the disks was taken in under, kept
+  // beside them and never in them.
+  repeated TakenIn disks_taken = 49;
+  // From rules 6: the cluster's own id, 16 bytes, once it has one; empty
+  // until then.
+  bytes id = 66;
+  // From rules 6: the license installed in the cluster, as the text it was
+  // installed from; empty when no license is installed.
+  string license = 67;
+  // From rules 9: what each worker last said it has of what is pinned to
+  // it, by worker, in the order they first said it.
+  repeated PinnedSaid pins_held = 68;
+}
+
+// A thing of an ordered kind and the number it was taken in under, counted
+// for its kind and never given twice.
+message TakenIn {
+  uint64 number = 1;
+  string thing = 2;
+}
+
+// The last number given for one ordered kind.
+message Counter {
+  string kind = 1;
+  uint64 given = 2;
+}
+
+message Listener {
+  string node = 1;
+  Dns dns = 2;
+}
+
+message ImageLayer {
+  string digest = 1;
+  uint32 generation = 2;
+  string layer = 3;
+  bool made = 4;
+  uint64 size = 5;
+  virtax.machine.ImageSays says = 6;
+  string maker = 7;
+}
+
+message KeptStore {
+  virtax.machine.SecretStore store = 1;
+  map<string, bytes> sealed = 2;
+  // When each secret's value was last set; a secret set before this was kept
+  // has none.
+  map<string, google.protobuf.Timestamp> set = 3;
+}
+
+message KeptKey {
+  ApiKey key = 1;
+  bytes hash = 2;
+}
+
+message KeptSession {
+  Person person = 1;
+  bytes hash = 2;
+  google.protobuf.Timestamp until = 3;
+}
+
+message Making {
+  string disk = 1;
+  oneof from {
+    string image = 2;
+    string url = 3;
+    uint64 empty = 5;
+  }
+  ImageCredentials credentials = 4;
+  string digest = 6;
+  // From rules 8, for an image: which of its variants the worker makes the
+  // disk of. Absent: x86-64.
+  optional virtax.machine.Architecture architecture = 7;
+}
+
+message ReadyDisk {
+  string disk = 1;
+  uint64 size = 2;
+  virtax.machine.ImageSays says = 3;
+}
+
+message TakenHere {
+  string point = 1;
+  Taken of = 2;
+  string machine = 3;
+}
+
+message Regions {
+  string machine = 1;
+  // Every region of the machine, when `changed` is not set.
+  repeated MemoryRegion are = 2;
+  // From rules 5, with `changed`: the regions new or altered since the
+  // regions the cluster has for the machine, each by its `at`.
+  repeated MemoryRegion put = 3;
+  // From rules 5, with `changed`: the `at` of each region that is gone.
+  repeated uint64 removed = 4;
+  // From rules 5: the report says what changed, in `put` and `removed`, and
+  // not every region in `are`. Left out, `are` is every region, as before.
+  bool changed = 5;
+}
+
+message Ended {
+  string machine = 1;
+  oneof how {
+    int32 code = 2;
+    string signal = 3;
+  }
+}
+
+message Reported {
+  message Granted {
+    Segment granted = 1;
+    StoredLayerName to = 2;
+    string by = 3;
+    // More places granted to the same layer by the same worker, after
+    // `granted`: all of them are agreed, or none.
+    repeated Segment also = 4;
+    // From the fifth rules: more places granted with them, by runs, after
+    // `also`.
+    repeated PlaceRun runs = 5;
+  }
+  message Frozen {
+    string frozen = 1;
+    string live = 2;
+  }
+  message Here {
+    string here = 1;
+    string on = 2;
+  }
+  message Gone {
+    string gone = 1;
+    string on = 2;
+  }
+  message Failed {
+    string failed = 1;
+    string why = 2;
+  }
+  message Resolved {
+    string disk = 1;
+    string digest = 2;
+  }
+  message Unreadable {
+    string layer = 1;
+    string why = 2;
+  }
+  message Moved {
+    string machine = 1;
+    string to = 2;
+    string from = 3;
+  }
+  message Stayed {
+    string machine = 1;
+    string why = 2;
+    Doing doing = 3;
+    // When it was called off, by the clock of the node that told it.
+    google.protobuf.Timestamp at = 4;
+    // The point of the hibernation that is called off: a call-off of any
+    // other than the machine's current hibernation changes nothing.
+    string point = 5;
+  }
+  // A worker let these volumes go: each one's live layer is whole in the
+  // pool and the worker no longer has it.
+  message Dropped {
+    string node = 1;
+    repeated string volumes = 2;
+  }
+  message GivenBack {
+    StoredLayerName layer = 1;
+    repeated SegmentAt segments = 2;
+    string node = 3;
+    // From the fifth rules: more places given back, by runs.
+    repeated PlaceRun runs = 4;
+  }
+  // The layers the reporting worker's storage keeps, as it tells them after
+  // it started.
+  message Local {
+    // Every layer the storage keeps, when `changed` is not set.
+    repeated StoredLayerName layers = 1;
+    // The incarnation and sequence of the reporting worker's last report the
+    // cluster had agreed when its storage told these layers: a place granted
+    // by a later report is not judged by this Local.
+    uint64 incarnation = 2;
+    uint64 sequence = 3;
+    // From rules 5, with `changed`: the layers the cluster has held for the
+    // reporting worker that its storage does not keep.
+    repeated StoredLayerName not_kept = 4;
+    // From rules 5: the report names only what the storage no longer keeps,
+    // in `not_kept`, and not every layer it keeps in `layers`. Left out,
+    // `layers` is every layer it keeps, as before.
+    bool changed = 5;
+  }
+  message RoomWanted {
+    string node = 1;
+  }
+  message RoomGiven {
+    string node = 1;
+    PoolStretch piece = 2;
+  }
+  message DiskWaiting {
+    string disk = 1;
+    optional string why = 2;
+  }
+  message Waiting {
+    string machine = 1;
+    optional string why = 2;
+  }
+  oneof reported {
+    Transition transition = 1;
+    Granted granted = 2;
+    StoredLayerName whole = 3;
+    Frozen frozen = 4;
+    Here here = 5;
+    Gone gone = 6;
+    string kept = 7;
+    ReadyDisk ready = 8;
+    Failed failed = 9;
+    TakenHere taken = 10;
+    Regions regions = 11;
+    Ended ended = 12;
+    Resolved resolved = 13;
+    Unreadable unreadable = 14;
+    Moved moved = 15;
+    Stayed stayed = 16;
+    string empty = 17;
+    Waiting waiting = 18;
+    DiskWaiting disk_waiting = 19;
+    RoomWanted room_wanted = 20;
+    RoomGiven room_given = 21;
+    GivenBack given_back = 22;
+    Dropped dropped = 23;
+    Local local = 24;
+  }
+  string by = 100;
+  uint64 incarnation = 101;
+  uint64 sequence = 102;
+  // With `whole` or `kept`: every place of the pool the layer or the point's
+  // state is made of, said only when the reporter's storage server knows them
+  // all and the agreed rules are 4 or newer. Absent, the report is applied as
+  // under the rules before.
+  Places made_of = 103;
+}
+
+message Places {
+  repeated SegmentAt places = 1;
+}
+
+message ReportsUpTo {
+  string node = 1;
+  uint64 incarnation = 2;
+  uint64 sequence = 3;
+}
+
+// A worker's reports in the order it made them, applied one after another in
+// one change, each as it would be alone.
+message ReportedMany {
+  repeated Reported reports = 1;
+}
+
+// What each report of a ReportedMany came to, in the same order.
+message ReportOutcomes {
+  message Answered {
+    string type_name = 1;
+    bytes bytes = 2;
+  }
+  message Refused {
+    int32 code = 1;
+    string reason = 2;
+    string detail_type = 3;
+    bytes detail = 4;
+  }
+  message Outcome {
+    oneof outcome {
+      Answered answered = 1;
+      Refused refused = 2;
+    }
+  }
+  repeated Outcome outcomes = 1;
+}
+
+// A network as the cluster's state keeps it: virtax.machine.Network's
+// fields, field for field, with what it is connected to as the caller said
+// it. A network of the cluster's own is the same bytes in both.
+message KeptNetwork {
+  string id = 1;
+  string name = 2;
+  map<string, string> labels = 3;
+  repeated string tags = 4;
+  google.protobuf.Timestamp made = 5;
+  optional string range = 6;
+  // From rules 7: what the network is connected to outside the cluster, as
+  // it was made and as its targets were last changed.
+  optional virtax.machine.Extern extern = 7;
+}

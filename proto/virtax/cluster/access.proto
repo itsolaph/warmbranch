@@ -1,0 +1,56 @@
+syntax = "proto3";
+
+package virtax.cluster;
+
+import "google/protobuf/timestamp.proto";
+
+message Provider {
+  string issuer = 1;
+  string client = 2;
+  optional string secret = 3;
+  string console = 4;
+}
+
+message Person {
+  string id = 1;
+  string email = 2;
+  optional string name = 3;
+}
+
+message ApiKey {
+  string id = 1;
+  string of = 2;
+  google.protobuf.Timestamp made = 3;
+  google.protobuf.Timestamp expires = 4;
+  google.protobuf.Timestamp used = 5;
+  string name = 6;
+  map<string, string> labels = 7;
+  repeated string tags = 8;
+}
+
+message SignInAttempt {
+  string id = 1;
+  string nonce = 2;
+  google.protobuf.Timestamp until = 3;
+}
+
+message ApprovedPairing {
+  Person person = 1;
+  google.protobuf.Timestamp until = 2;
+  bytes token = 3;
+}
+
+message WaitingPairing {
+  string id = 1;
+  string code = 2;
+  optional string what = 3;
+  google.protobuf.Timestamp since = 4;
+  google.protobuf.Timestamp until = 5;
+  ApprovedPairing approved = 6;
+}
+
+message NotWaiting {}
+
+message NoAddressFree {
+  string block = 1;
+}

@@ -1,0 +1,344 @@
+syntax = "proto3";
+
+package virtax.control.cluster;
+
+import "google/protobuf/timestamp.proto";
+import "virtax/cluster/changes.proto";
+import "virtax/cluster/cluster.proto";
+import "virtax/machine/machine.proto";
+
+service Cluster {
+  rpc Join(JoinRequest) returns (virtax.cluster.Member);
+  rpc Drain(DrainRequest) returns (virtax.cluster.Member);
+  rpc Exclude(ExcludeRequest) returns (virtax.cluster.Member);
+  rpc Include(IncludeRequest) returns (virtax.cluster.Member);
+  rpc Leave(LeaveRequest) returns (LeaveAnswer);
+  rpc Nodes(NodesRequest) returns (NodesAnswer);
+  rpc Node(NodeRequest) returns (NodeAnswer);
+  rpc Undrain(UndrainRequest) returns (virtax.cluster.Member);
+  rpc Leadership(LeadershipRequest) returns (stream LeadershipAnswer);
+  rpc Events(EventsRequest) returns (stream Event);
+  rpc Version(VersionRequest) returns (VersionAnswer);
+  rpc Pool(PoolRequest) returns (PoolAnswer);
+  rpc Totals(TotalsRequest) returns (Totals);
+}
+
+message NoSuchNode {
+  string node = 1;
+}
+
+message NotDrained {
+  string node = 1;
+}
+
+message NotWorker {
+  string node = 1;
+}
+
+message JoinRequest {
+  virtax.cluster.Learner node = 1;
+  // The rules the node's build can apply; the first rules only when not
+  // given.
+  optional virtax.cluster.Applies applies = 2;
+}
+
+message DrainRequest {
+  string node = 1;
+}
+
+message ExcludeRequest {
+  string node = 1;
+}
+
+message IncludeRequest {
+  string node = 1;
+}
+
+message LeaveRequest {
+  string node = 1;
+}
+
+message LeaveAnswer {
+  string left = 1;
+}
+
+message NodesRequest {}
+
+message NodesAnswer {
+  repeated virtax.cluster.Control controls = 1;
+  repeated virtax.cluster.Member members = 2;
+  optional string leader = 3;
+}
+
+message NodeRequest {
+  string node = 1;
+}
+
+message NodeAnswer {
+  oneof node {
+    virtax.cluster.Control control = 1;
+    virtax.cluster.Member member = 2;
+  }
+}
+
+message UndrainRequest {
+  string node = 1;
+}
+
+message VersionRequest {}
+
+message VersionAnswer {
+  string build = 1;
+  repeated string differing = 2;
+  // The rules the cluster applies changes by now.
+  uint32 rules = 3;
+  // There while some node's build applies newer rules than the agreed ones
+  // and others hold the raise back.
+  optional Raise raise = 4;
+}
+
+message Raise {
+  // The newest rules that the build of some node applies.
+  uint32 to = 1;
+  // The nodes that cannot apply those rules, or have not said that they can;
+  // none when every node can.
+  repeated RaiseWaitsFor waits_for = 2;
+  // When the leader raises the rules: there once no node holds the raise back.
+  google.protobuf.Timestamp due = 3;
+}
+
+message RaiseWaitsFor {
+  string node = 1;
+  // What its build applies; not there when the node has not said.
+  optional virtax.cluster.Applies applies = 2;
+}
+
+message LeadershipRequest {}
+
+message LeadershipAnswer {
+  virtax.cluster.Control leader = 1;
+}
+
+message EventsRequest {
+  optional uint64 after = 1;
+  optional bool follow = 2;
+  optional string machine = 3;
+  optional string node = 4;
+}
+
+message Event {
+  uint64 at = 1;
+  google.protobuf.Timestamp time = 2;
+  oneof what {
+    MachineCreated machine_created = 3;
+    MachineRemoved machine_removed = 4;
+    MachinePhase machine_phase = 5;
+    MachineMoved machine_moved = 6;
+    DiskCreated disk_created = 7;
+    DiskReady disk_ready = 8;
+    DiskRemoved disk_removed = 9;
+    PointCaptured point_captured = 10;
+    PointReady point_ready = 11;
+    PointRemoved point_removed = 12;
+    NetworkCreated network_created = 13;
+    NetworkRemoved network_removed = 14;
+    NodeJoined node_joined = 15;
+    NodeLeft node_left = 16;
+    NodeMembership node_membership = 17;
+    NodeHealth node_health = 18;
+    NodePlacement node_placement = 19;
+    LeaderElected leader_elected = 20;
+    Changed changed = 21;
+    MachineCalledOff machine_called_off = 22;
+    PointFailed point_failed = 23;
+  }
+}
+
+message MachineCreated {
+  string machine = 1;
+}
+
+message MachineRemoved {
+  string machine = 1;
+}
+
+message MachinePhase {
+  string machine = 1;
+  virtax.machine.Phase from = 2;
+  virtax.machine.Phase to = 3;
+}
+
+message PointFailed {
+  string point = 1;
+  string of = 2;
+  string why = 3;
+}
+
+message MachineCalledOff {
+  enum Doing {
+    DOING_MOVE = 0;
+    DOING_HIBERNATION = 1;
+    DOING_START = 2;
+  }
+  string machine = 1;
+  Doing doing = 2;
+  string why = 3;
+}
+
+message MachineMoved {
+  string machine = 1;
+  string from = 2;
+  string to = 3;
+}
+
+message DiskCreated {
+  string disk = 1;
+}
+
+message DiskReady {
+  string disk = 1;
+}
+
+message DiskRemoved {
+  string disk = 1;
+}
+
+message PointCaptured {
+  string point = 1;
+  string of = 2;
+}
+
+message PointReady {
+  string point = 1;
+  string of = 2;
+}
+
+message PointRemoved {
+  string point = 1;
+  string of = 2;
+}
+
+message NetworkCreated {
+  string network = 1;
+}
+
+message NetworkRemoved {
+  string network = 1;
+}
+
+message NodeJoined {
+  string node = 1;
+}
+
+message NodeLeft {
+  string node = 1;
+}
+
+message NodeMembership {
+  enum To {
+    TO_SERVING = 0;
+    TO_DRAINING = 1;
+    TO_DRAINED = 2;
+  }
+  string node = 1;
+  To to = 2;
+}
+
+message NodeHealth {
+  enum To {
+    TO_ALIVE = 0;
+    TO_DEAD = 1;
+  }
+  string node = 1;
+  To to = 2;
+}
+
+message NodePlacement {
+  enum To {
+    TO_INCLUDED = 0;
+    TO_EXCLUDED = 1;
+  }
+  string node = 1;
+  To to = 2;
+}
+
+message LeaderElected {
+  string node = 1;
+}
+
+message Changed {
+  enum Of {
+    OF_MACHINE = 0;
+    OF_DISK = 1;
+    OF_POINT = 2;
+    OF_NETWORK = 3;
+    OF_PORT = 4;
+    OF_GATEWAY = 5;
+    OF_HOST = 6;
+    OF_ZONE = 7;
+    OF_CERTIFICATE = 8;
+    OF_STORE = 9;
+    OF_NODE = 10;
+    OF_CREDENTIAL = 11;
+  }
+  Of of = 1;
+  string id = 2;
+  bool gone = 3;
+}
+
+message PoolRequest {}
+
+message PoolAnswer {
+  repeated PoolVolumeSeen volumes = 1;
+  // Bytes of the pool kept for what is new.
+  uint64 reserve = 2;
+}
+
+message PoolVolumeSeen {
+  string volume = 1;
+  uint64 size = 2;
+  uint64 used = 3;
+  uint64 handed = 4;
+  repeated PoolHandedTo by = 5;
+}
+
+message PoolHandedTo {
+  string node = 1;
+  uint64 handed = 2;
+  uint64 used = 3;
+}
+
+message TotalsRequest {}
+
+// What the cluster as a whole has and uses, added up from its nodes and its
+// pool.
+message Totals {
+  // The workers that are members.
+  uint32 workers = 1;
+  // The machines there are, in any phase.
+  uint32 machines = 2;
+  // The processors of all workers, as far as they have said.
+  uint64 cpus = 3;
+  // Bytes of memory of all workers.
+  uint64 memory = 4;
+  // Bytes of memory in use on all workers, as they last said.
+  uint64 memory_used = 5;
+  // Bytes of every volume of the pool.
+  uint64 pool = 6;
+  // Bytes of the pool layers hold.
+  uint64 pool_used = 7;
+  // The same for the workers of each architecture the cluster has, x86-64
+  // first: what a machine of that architecture can be placed on. A cluster
+  // before rules 8 has x86-64 alone.
+  repeated ArchitectureTotals by_architecture = 8;
+}
+
+message ArchitectureTotals {
+  virtax.machine.Architecture architecture = 1;
+  uint32 workers = 2;
+  // The machines of that architecture, in any phase.
+  uint32 machines = 3;
+  uint64 cpus = 4;
+  uint64 memory = 5;
+  uint64 memory_used = 6;
+}

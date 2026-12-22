@@ -1,0 +1,100 @@
+syntax = "proto3";
+
+package virtax.cluster;
+
+message StoredLayerName {
+  oneof name {
+    string disk = 1;
+    string memory = 2;
+    string state = 3;
+  }
+}
+
+message ChainLayer {
+  enum Is {
+    IS_FROZEN = 0;
+    IS_LIVE = 1;
+  }
+  string layer = 1;
+  Is is = 2;
+}
+
+message Volume {
+  string name = 1;
+  uint64 size = 2;
+  repeated ChainLayer chain = 3;
+  optional string open = 4;
+  // The worker that still has the volume: from when a worker opens it until
+  // that worker says it let it go, whatever its machine's phase.
+  optional string held = 5;
+  // Where the live layer was left when the volume was last handed to
+  // another worker at a switch: the worker it was handed to carries it on
+  // from there.
+  optional LiveLeft left = 6;
+}
+
+message LiveLeft {
+  string layer = 1;
+  uint64 end = 2;
+  uint64 sequence = 3;
+}
+
+message Segment {
+  message Free {}
+  message Held {
+    string by = 1;
+    StoredLayerName layer = 2;
+    // Where the grant stands among the holding worker's reports: the
+    // incarnation and sequence of the report that granted the place. A grant
+    // reported by another node, which is not comparable, has the greatest.
+    uint64 incarnation = 3;
+    uint64 sequence = 4;
+  }
+  message Sealed {
+    StoredLayerName layer = 1;
+  }
+  string on = 1;
+  uint64 at = 2;
+  oneof use {
+    Free free = 3;
+    Held held = 4;
+    Sealed sealed = 5;
+  }
+}
+
+message StoredLayer {
+  StoredLayerName layer = 1;
+  bool whole = 2;
+  repeated string here = 3;
+}
+
+message MemoryRegion {
+  uint64 at = 1;
+  uint64 size = 2;
+  repeated string layers = 3;
+}
+
+message TakenDisk {
+  string name = 1;
+  string volume = 2;
+}
+
+message Taken {
+  reserved 1;
+  repeated MemoryRegion memory = 2;
+  repeated TakenDisk disks = 3;
+}
+
+message PointTaken {
+  string point = 1;
+  Taken taken = 2;
+  bool kept = 3;
+  string machine = 4;
+}
+
+message MachineRegion {
+  string machine = 1;
+  uint64 at = 2;
+  uint64 size = 3;
+  repeated string layers = 4;
+}

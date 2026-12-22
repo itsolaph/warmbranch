@@ -1,0 +1,56 @@
+syntax = "proto3";
+
+package virtax.control.point;
+
+import "virtax/machine/model.proto";
+
+service Point {
+  rpc Get(GetRequest) returns (virtax.machine.Point);
+  rpc List(ListRequest) returns (ListAnswer);
+  rpc Update(UpdateRequest) returns (virtax.machine.Point);
+  rpc Ready(ReadyRequest) returns (virtax.machine.Point);
+  rpc Remove(RemoveRequest) returns (RemoveAnswer);
+  rpc Pin(PinRequest) returns (virtax.machine.Point);
+  rpc Unpin(UnpinRequest) returns (virtax.machine.Point);
+}
+
+message GetRequest {
+  string point = 1;
+}
+
+message ListRequest {
+  optional string of = 1;
+  virtax.machine.Matching matching = 2;
+}
+
+message ListAnswer {
+  repeated virtax.machine.Point points = 1;
+}
+
+message UpdateRequest {
+  string point = 1;
+  virtax.machine.Described described = 2;
+}
+
+message ReadyRequest {
+  string point = 1;
+}
+
+message RemoveRequest {
+  string point = 1;
+}
+
+message RemoveAnswer {
+  string removed = 1;
+}
+
+message PinRequest {
+  string point = 1;
+  // The workers to keep it on; every worker of its architecture when none
+  // is given.
+  repeated string on = 2;
+}
+
+message UnpinRequest {
+  string point = 1;
+}

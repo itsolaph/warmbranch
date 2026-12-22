@@ -1,0 +1,101 @@
+syntax = "proto3";
+
+package virtax.control.disk;
+
+import "virtax/machine/machine.proto";
+import "virtax/machine/model.proto";
+
+service Disk {
+  rpc Create(CreateRequest) returns (virtax.machine.Disk);
+  rpc FromImage(FromImageRequest) returns (virtax.machine.Disk);
+  rpc FromUrl(FromUrlRequest) returns (virtax.machine.Disk);
+  rpc Copy(CopyRequest) returns (virtax.machine.Disk);
+  rpc Grow(GrowRequest) returns (virtax.machine.Disk);
+  rpc Get(GetRequest) returns (virtax.machine.Disk);
+  rpc List(ListRequest) returns (ListAnswer);
+  rpc Update(UpdateRequest) returns (virtax.machine.Disk);
+  rpc Ready(ReadyRequest) returns (virtax.machine.Disk);
+  rpc Remove(RemoveRequest) returns (RemoveAnswer);
+  rpc Pin(PinRequest) returns (virtax.machine.Disk);
+  rpc Unpin(UnpinRequest) returns (virtax.machine.Disk);
+}
+
+message CreateRequest {
+  uint64 size = 1;
+  virtax.machine.Described described = 2;
+}
+
+message Credentials {
+  string username = 1;
+  oneof password {
+    string text = 2;
+    virtax.machine.SecretRef secret = 3;
+  }
+}
+
+message FromImageRequest {
+  string image = 1;
+  Credentials credentials = 2;
+  optional string credential = 4;
+  virtax.machine.Described described = 3;
+  // Which of the image's variants the disk is made of; when not given, the
+  // cluster's default. Anything but x86-64 needs rules 8.
+  optional virtax.machine.Architecture architecture = 5;
+}
+
+message FromUrlRequest {
+  string url = 1;
+  virtax.machine.Described described = 2;
+}
+
+message CopyRequest {
+  string disk = 1;
+  virtax.machine.Described described = 2;
+}
+
+message GrowRequest {
+  string disk = 1;
+  uint64 size = 2;
+}
+
+message GetRequest {
+  string disk = 1;
+}
+
+message ListRequest {
+  optional bool frozen = 1;
+  optional bool unused = 2;
+  virtax.machine.Matching matching = 3;
+}
+
+message ListAnswer {
+  repeated virtax.machine.Disk disks = 1;
+}
+
+message UpdateRequest {
+  string disk = 1;
+  virtax.machine.Described described = 2;
+}
+
+message ReadyRequest {
+  string disk = 1;
+}
+
+message RemoveRequest {
+  string disk = 1;
+}
+
+message RemoveAnswer {
+  string removed = 1;
+}
+
+message PinRequest {
+  string disk = 1;
+  // The workers to keep it on; every worker of its architecture when none
+  // is given.
+  repeated string on = 2;
+}
+
+message UnpinRequest {
+  string disk = 1;
+}

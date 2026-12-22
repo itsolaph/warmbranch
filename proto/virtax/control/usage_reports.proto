@@ -1,0 +1,76 @@
+syntax = "proto3";
+
+package virtax.control.usage_reports;
+
+import "google/protobuf/timestamp.proto";
+import "virtax/control/license.proto";
+
+service UsageReports {
+  rpc Get(GetRequest) returns (Reporting);
+}
+
+message GetRequest {}
+
+enum NodeKind {
+  NODE_KIND_CONTROL = 0;
+  NODE_KIND_WORKER = 1;
+  NODE_KIND_INGRESS = 2;
+}
+
+message NodeSize {
+  NodeKind kind = 1;
+  optional uint32 cpus = 2;
+  optional uint64 memory = 3;
+}
+
+message ReportLicense {
+  message Unheld {}
+  message Held {
+    string id = 1;
+    string licensee = 2;
+    repeated virtax.control.license.Feature features = 3;
+  }
+  oneof state {
+    Unheld none = 1;
+    Unheld rejected = 2;
+    Held valid = 3;
+    Held expiring_soon = 4;
+    Held grace = 5;
+    Held expired = 6;
+  }
+}
+
+message UsageReport {
+  uint32 format = 1;
+  string cluster = 2;
+  string release = 3;
+  string commit = 4;
+  google.protobuf.Timestamp sent = 5;
+  ReportLicense license = 6;
+  repeated NodeSize nodes = 7;
+  uint32 controls = 8;
+  uint32 workers = 9;
+  uint32 ingress = 10;
+  uint64 worker_cpus = 11;
+  uint64 worker_memory = 12;
+  uint32 machines = 13;
+  uint64 machine_cpus = 14;
+  uint64 machine_memory = 15;
+  uint32 disks = 16;
+  uint32 networks = 17;
+  uint32 points = 18;
+}
+
+enum Because {
+  BECAUSE_NOT_TURNED_OFF = 0;
+  BECAUSE_NO_OPT_OUT = 1;
+  BECAUSE_TURNED_OFF = 2;
+  BECAUSE_NO_CLUSTER_ID = 3;
+}
+
+message Reporting {
+  bool sent = 1;
+  Because because = 2;
+  optional google.protobuf.Timestamp last = 3;
+  optional UsageReport next = 4;
+}

@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+package virtax;
+
+// A request left out a field its operation does not mark optional; it is
+// never read as its default.
+message NotGiven {
+  // The field's name.
+  string field = 1;
+}

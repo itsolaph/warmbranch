@@ -1,0 +1,54 @@
+syntax = "proto3";
+
+package virtax.control.registry;
+
+import "virtax/machine/model.proto";
+
+service RegistryCredential {
+  rpc Create(CreateRequest) returns (virtax.machine.RegistryCredential);
+  rpc Get(GetRequest) returns (virtax.machine.RegistryCredential);
+  rpc List(ListRequest) returns (ListAnswer);
+  rpc Update(UpdateRequest) returns (virtax.machine.RegistryCredential);
+  rpc Remove(RemoveRequest) returns (RemoveAnswer);
+}
+
+message CreateRequest {
+  string registry = 1;
+  string username = 2;
+  oneof password {
+    string text = 3;
+    virtax.machine.SecretRef secret = 4;
+  }
+  virtax.machine.Described described = 5;
+}
+
+message GetRequest {
+  string credential = 1;
+}
+
+message ListRequest {
+  virtax.machine.Matching matching = 1;
+  optional string registry = 2;
+}
+
+message ListAnswer {
+  repeated virtax.machine.RegistryCredential credentials = 1;
+}
+
+message UpdateRequest {
+  string credential = 1;
+  optional string username = 2;
+  oneof password {
+    string text = 3;
+    virtax.machine.SecretRef secret = 4;
+  }
+  virtax.machine.Described described = 5;
+}
+
+message RemoveRequest {
+  string credential = 1;
+}
+
+message RemoveAnswer {
+  string removed = 1;
+}

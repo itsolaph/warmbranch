@@ -1,0 +1,64 @@
+syntax = "proto3";
+
+package virtax.control.certificate;
+
+import "virtax/cluster/ingress.proto";
+import "virtax/machine/model.proto";
+
+service Certificate {
+  rpc Given(GivenRequest) returns (virtax.cluster.Certificate);
+  rpc Issue(IssueRequest) returns (virtax.cluster.Certificate);
+  rpc Get(GetRequest) returns (virtax.cluster.Certificate);
+  rpc List(ListRequest) returns (ListAnswer);
+  rpc Update(UpdateRequest) returns (virtax.cluster.Certificate);
+  rpc Ready(ReadyRequest) returns (virtax.cluster.Certificate);
+  rpc Renew(RenewRequest) returns (virtax.cluster.Certificate);
+  rpc Remove(RemoveRequest) returns (RemoveAnswer);
+}
+
+message GivenRequest {
+  virtax.machine.SecretRef certificate = 1;
+  virtax.machine.SecretRef key = 2;
+  virtax.machine.Described described = 3;
+}
+
+message IssueRequest {
+  repeated string hostnames = 1;
+  string issuer = 2;
+  virtax.machine.Described described = 3;
+}
+
+message GetRequest {
+  string certificate = 1;
+}
+
+message ListRequest {
+  optional string issuer = 1;
+  optional string covering = 2;
+  virtax.machine.Matching matching = 3;
+}
+
+message ListAnswer {
+  repeated virtax.cluster.Certificate certificates = 1;
+}
+
+message UpdateRequest {
+  string certificate = 1;
+  virtax.machine.Described described = 2;
+}
+
+message ReadyRequest {
+  string certificate = 1;
+}
+
+message RenewRequest {
+  string certificate = 1;
+}
+
+message RemoveRequest {
+  string certificate = 1;
+}
+
+message RemoveAnswer {
+  string removed = 1;
+}

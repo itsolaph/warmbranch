@@ -1,0 +1,186 @@
+syntax = "proto3";
+
+package virtax.control.inside;
+
+import "google/protobuf/timestamp.proto";
+import "virtax/machine/model.proto";
+import "virtax/cluster/cluster.proto";
+
+service Inside {
+  rpc Exec(stream ExecRequest) returns (stream Written);
+  rpc Join(stream JoinRequest) returns (stream Written);
+  rpc Tunnel(stream TunnelRequest) returns (stream Chunk);
+  rpc Logs(LogsRequest) returns (stream Line);
+  rpc Call(stream CallRequest) returns (stream Chunk);
+  rpc Environment(EnvironmentRequest) returns (virtax.cluster.Placed);
+  rpc Services(ServicesRequest) returns (virtax.cluster.Placed);
+}
+
+message Chunk {
+  bytes bytes = 1;
+}
+
+message Terminal {
+  uint32 columns = 1;
+  uint32 rows = 2;
+}
+
+message Exec {
+  repeated string command = 1;
+  optional string cwd = 2;
+  map<string, string> env = 3;
+  optional string user = 4;
+  Terminal terminal = 5;
+  optional uint64 timeout = 6;
+  // A name the caller gives a kept command, by which it is joined again.
+  optional string as = 7;
+  // Leave the command running when whoever asked for it goes away.
+  optional bool keep = 8;
+}
+
+message Resize {
+  uint32 columns = 1;
+  uint32 rows = 2;
+}
+
+enum Signal {
+  SIGNAL_INT = 0;
+  SIGNAL_TERM = 1;
+  SIGNAL_KILL = 2;
+  SIGNAL_HUP = 3;
+}
+
+message Typed {
+  oneof typed {
+    bytes bytes = 1;
+    Resize resize = 2;
+    Signal signal = 3;
+    bool end = 4;
+  }
+}
+
+message Exited {
+  oneof exited {
+    int32 code = 1;
+    string signal = 2;
+  }
+}
+
+message Written {
+  oneof written {
+    bytes output = 1;
+    bytes errors = 2;
+    Exited exited = 3;
+    Taken taken = 4;
+  }
+}
+
+// The last thing said to the caller that had a kept command, when another
+// caller joins it: the command runs on.
+message Taken {}
+
+message Line {
+  enum Stream {
+    STREAM_OUTPUT = 0;
+    STREAM_ERRORS = 1;
+  }
+  google.protobuf.Timestamp at = 1;
+  Stream stream = 2;
+  string line = 3;
+}
+
+message ExecStart {
+  string machine = 1;
+  Exec exec = 2;
+}
+
+message ExecRequest {
+  oneof request {
+    ExecStart start = 1;
+    Typed typed = 2;
+  }
+}
+
+message JoinStart {
+  string machine = 1;
+  // The name the kept command was given with as.
+  string exec = 2;
+}
+
+message JoinRequest {
+  oneof request {
+    JoinStart start = 1;
+    Typed typed = 2;
+  }
+}
+
+message ExecNameTaken {
+  string exec = 1;
+}
+
+message NoSuchExec {
+  string exec = 1;
+}
+
+message Port {
+  uint32 port = 1;
+  optional string address = 2;
+}
+
+message TunnelStart {
+  string machine = 1;
+  oneof to {
+    Port port = 2;
+    string socket = 3;
+  }
+}
+
+message TunnelRequest {
+  oneof request {
+    TunnelStart start = 1;
+    Chunk chunk = 2;
+  }
+}
+
+message LogsRequest {
+  string machine = 1;
+  optional bool follow = 2;
+  optional uint32 tail = 3;
+}
+
+message CallStart {
+  string machine = 1;
+  string service = 2;
+  string method = 3;
+}
+
+message CallRequest {
+  oneof request {
+    CallStart start = 1;
+    Chunk chunk = 2;
+  }
+}
+
+message EnvironmentRequest {
+  string machine = 1;
+  virtax.machine.Environment environment = 2;
+}
+
+message ServicesRequest {
+  string machine = 1;
+  repeated virtax.machine.UsesService services = 2;
+}
+
+message Unreachable {
+  string machine = 1;
+}
+
+message NoSuchUser {
+  string user = 1;
+}
+
+message NothingListens {}
+
+message NoSuchService {
+  string service = 1;
+}

@@ -1,0 +1,266 @@
+syntax = "proto3";
+
+package virtax.init;
+
+import "google/protobuf/timestamp.proto";
+
+service Init {
+  rpc Begin(BeginRequest) returns (BeginAnswer);
+  rpc Exec(stream ExecRequest) returns (stream Written);
+  rpc Join(stream JoinRequest) returns (stream Written);
+  rpc Tunnel(stream TunnelRequest) returns (stream Chunk);
+  rpc Listen(ListenRequest) returns (stream ListenAnswer);
+  rpc Accept(stream AcceptRequest) returns (stream Chunk);
+  rpc Logs(LogsRequest) returns (stream Line);
+  rpc Call(stream CallRequest) returns (stream Chunk);
+  rpc Told(ToldRequest) returns (ToldAnswer);
+  rpc Stop(StopRequest) returns (StopAnswer);
+}
+
+message Chunk {
+  bytes bytes = 1;
+}
+
+enum WhenItEnds {
+  WHEN_IT_ENDS_STOP = 0;
+  WHEN_IT_ENDS_RESTART = 1;
+  WHEN_IT_ENDS_RESTART_ON_FAILURE = 2;
+}
+
+message Run {
+  repeated string command = 1;
+  repeated string args = 2;
+  optional string workdir = 3;
+  optional string user = 4;
+  WhenItEnds when_it_ends = 5;
+  optional string stop_signal = 6;
+}
+
+message File {
+  string path = 1;
+  bytes bytes = 2;
+  optional uint32 mode = 3;
+  optional string user = 4;
+}
+
+message Mount {
+  string block = 1;
+  string at = 2;
+}
+
+message UsesService {
+  string service = 1;
+  optional string config = 2;
+}
+
+message NetSettings {
+  string net = 1;
+  string address = 2;
+  string gateway = 3;
+  uint32 largest = 4;
+  repeated string name_servers = 5;
+  // The blocks this net is the way to when it is not the machine's first
+  // net: for a net on a connected network, that network's own range.
+  repeated string routes = 6;
+}
+
+message BeginRequest {
+  Run run = 1;
+  map<string, bytes> env = 2;
+  repeated File files = 3;
+  repeated Mount mounts = 4;
+  repeated UsesService services = 5;
+  string machine = 6;
+  repeated NetSettings nets = 7;
+  optional string name = 8;
+}
+
+message BeginAnswer {
+  string began = 1;
+  repeated string unset = 2;
+}
+
+message Terminal {
+  uint32 columns = 1;
+  uint32 rows = 2;
+}
+
+enum Signal {
+  SIGNAL_INT = 0;
+  SIGNAL_TERM = 1;
+  SIGNAL_KILL = 2;
+  SIGNAL_HUP = 3;
+}
+
+message Resize {
+  uint32 columns = 1;
+  uint32 rows = 2;
+}
+
+message Typed {
+  oneof typed {
+    Chunk chunk = 1;
+    Resize resize = 2;
+    Signal signal = 3;
+    bool end = 4;
+  }
+}
+
+message ExecRequest {
+  repeated string command = 1;
+  optional string cwd = 2;
+  map<string, string> env = 3;
+  optional string user = 4;
+  optional Terminal terminal = 5;
+  optional double timeout = 6;
+  Typed typed = 7;
+  optional bool keep = 8;
+  // A name the caller gives a kept command, by which it is joined again.
+  optional string name = 9;
+}
+
+// The first request names the kept command; each later one carries only
+// what is typed.
+message JoinRequest {
+  string exec = 1;
+  Typed typed = 2;
+}
+
+message ExecNameTaken {
+  string exec = 1;
+}
+
+message NoSuchExec {
+  string exec = 1;
+}
+
+// The last thing said to the caller that had a kept command, when a join
+// takes it: the command runs on.
+message Taken {}
+
+message Exited {
+  oneof exited {
+    int32 code = 1;
+    string signal = 2;
+  }
+}
+
+message Written {
+  oneof written {
+    bytes output = 1;
+    bytes errors = 2;
+    Exited exited = 3;
+    Taken taken = 4;
+  }
+}
+
+message Port {
+  uint32 port = 1;
+  optional string address = 2;
+}
+
+message Place {
+  oneof at {
+    Port port = 1;
+    string socket = 2;
+  }
+}
+
+message TunnelRequest {
+  Place to = 1;
+  Chunk sent = 2;
+  // The user inside the machine the connection is made as, by name or
+  // number: a socket that user may not reach answers as if nothing listened.
+  optional string as = 3;
+}
+
+message ListenRequest {
+  Place at = 1;
+  // The user inside the machine a socket is for, by name or number: its
+  // directory is made anew for the call and both are that user's alone.
+  optional string for = 2;
+  // The user inside the machine it listens as, by name or number: only where
+  // that user may, and a socket made so is that user's.
+  optional string as = 3;
+}
+
+message ListenAnswer {
+  string connection = 1;
+  optional string from = 2;
+}
+
+message AcceptRequest {
+  string connection = 1;
+  Chunk sent = 2;
+}
+
+message LogsRequest {
+  optional bool follow = 1;
+  optional uint64 tail = 2;
+}
+
+enum Stream {
+  STREAM_OUTPUT = 0;
+  STREAM_ERRORS = 1;
+}
+
+message Line {
+  google.protobuf.Timestamp at = 1;
+  Stream stream = 2;
+  string line = 3;
+}
+
+message CallRequest {
+  string service = 1;
+  string method = 2;
+  Chunk said = 3;
+}
+
+enum Hook {
+  HOOK_BEFORE_CAPTURE = 0;
+  HOOK_AFTER_START_FROM_POINT = 1;
+  HOOK_AFTER_WAKE = 2;
+}
+
+message ToldRequest {
+  Hook moment = 1;
+}
+
+message ToldAnswer {
+  repeated string answered = 1;
+}
+
+message StopRequest {
+  double grace = 1;
+}
+
+message StopAnswer {
+  bool stopped = 1;
+}
+
+message NoSuchService {
+  string service = 1;
+}
+
+message NoSuchUser {
+  string user = 1;
+}
+
+message InUse {}
+
+message NotAllowed {
+  string user = 1;
+}
+
+message NoUserSaid {}
+
+message NoSuchConnection {
+  string connection = 1;
+}
+
+message NothingListens {}
+
+message DiskBusy {
+  string block = 1;
+  string at = 2;
+}

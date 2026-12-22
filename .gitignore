@@ -1,0 +1,18 @@
+# Local ops, handoff & cluster state (never commit to public GitHub)
+INFRA.md
+HANDOFF.md
+DESIGN.md
+.virtax-state/
+api-key
+*.pem
+*.key
+.env*
+
+# Databases & WAL files
+*.db*
+
+# Build artifacts & logs
+target/
+*.log
+.DS_Store
+Thumbs.db

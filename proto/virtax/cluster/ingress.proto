@@ -1,0 +1,440 @@
+syntax = "proto3";
+
+package virtax.cluster;
+
+import "google/protobuf/timestamp.proto";
+import "virtax/machine/model.proto";
+
+enum Protocol {
+  PROTOCOL_TCP = 0;
+  PROTOCOL_UDP = 1;
+}
+
+enum RangeUse {
+  RANGE_USE_PORTS = 0;
+  RANGE_USE_HOSTS = 1;
+}
+
+message RangeConfig {
+  string name = 1;
+  RangeUse use = 2;
+  repeated string blocks = 3;
+  repeated virtax.machine.PortRange only = 4;
+}
+
+message Dns {
+  string address = 1;
+  string name = 2;
+}
+
+message IngressConfig {
+  repeated string addresses = 1;
+  Dns dns = 2;
+}
+
+message Range {
+  message Held {
+    string address = 1;
+    string by = 2;
+  }
+
+  string name = 1;
+  RangeUse use = 2;
+  repeated string blocks = 3;
+  repeated Held held = 4;
+  repeated virtax.machine.PortRange only = 5;
+}
+
+message Target {
+  string machine = 1;
+  string net = 2;
+  uint32 port = 3;
+}
+
+message PublicPort {
+  string id = 1;
+  string range = 2;
+  string address = 3;
+  uint32 port = 4;
+  Protocol protocol = 5;
+  Target to = 6;
+  repeated string from = 7;
+  string name = 8;
+  map<string, string> labels = 9;
+  repeated string tags = 10;
+  google.protobuf.Timestamp made = 11;
+}
+
+message NoSuchRange {
+  string range = 1;
+}
+
+message NoSuchPort {
+  string port = 1;
+}
+
+message NotInRange {
+  string address = 1;
+}
+
+message NotForPorts {
+  string range = 1;
+}
+
+message PortNotGiven {
+  string range = 1;
+  uint32 port = 2;
+}
+
+message PortTaken {
+  uint32 port = 1;
+  optional string address = 2;
+}
+
+message NoFreePort {
+  optional string address = 1;
+}
+
+enum Mode {
+  MODE_HTTP = 0;
+  MODE_TLS = 1;
+  MODE_PASS = 2;
+}
+
+message HostTarget {
+  string machine = 1;
+  uint32 port = 2;
+}
+
+message Host {
+  message ByCluster {
+    string zone = 1;
+  }
+
+  message ByOwner {
+    repeated string addresses = 1;
+  }
+
+  string id = 1;
+  string hostname = 2;
+  Mode mode = 3;
+  HostTarget to = 4;
+  optional string certificate = 5;
+  repeated string from = 6;
+  optional bool proxy_protocol = 7;
+  oneof dns {
+    ByCluster cluster = 8;
+    ByOwner owner = 9;
+  }
+  bool resolves = 10;
+  bool ready = 11;
+  string name = 12;
+  map<string, string> labels = 13;
+  repeated string tags = 14;
+  google.protobuf.Timestamp made = 15;
+  // Whether a connection that arrives while its machine is hibernated wakes
+  // the machine.
+  bool wakes = 16;
+}
+
+message NoSuchHost {
+  string host = 1;
+}
+
+message HostNameTaken {
+  string hostname = 1;
+}
+
+message Unneeded {
+  optional string host = 1;
+}
+
+enum RecordKind {
+  RECORD_KIND_A = 0;
+  RECORD_KIND_AAAA = 1;
+  RECORD_KIND_CNAME = 2;
+  RECORD_KIND_TXT = 3;
+  RECORD_KIND_MX = 4;
+  RECORD_KIND_CAA = 5;
+}
+
+message DnsRecord {
+  enum By {
+    BY_CLUSTER = 0;
+    BY_CALLER = 1;
+  }
+
+  string name = 1;
+  RecordKind kind = 2;
+  repeated string values = 3;
+  uint64 ttl = 4;
+  By by = 5;
+}
+
+message Zone {
+  string id = 1;
+  string domain = 2;
+  repeated string name_servers = 3;
+  bool delegated = 4;
+  repeated DnsRecord records = 5;
+  string name = 6;
+  map<string, string> labels = 7;
+  repeated string tags = 8;
+  google.protobuf.Timestamp made = 9;
+}
+
+message NoSuchZone {
+  string zone = 1;
+}
+
+message NoSuchRecord {
+  string name = 1;
+  RecordKind kind = 2;
+}
+
+message ZoneTaken {
+  string zone = 1;
+}
+
+message NotInZone {
+  string name = 1;
+  string zone = 2;
+}
+
+message MadeByCluster {
+  string name = 1;
+  RecordKind kind = 2;
+}
+
+message ZoneInUse {
+  string zone = 1;
+}
+
+message SshKey {
+  string id = 1;
+  string key = 2;
+  string fingerprint = 3;
+  repeated string users = 4;
+  string name = 5;
+  map<string, string> labels = 6;
+  repeated string tags = 7;
+  google.protobuf.Timestamp made = 8;
+}
+
+message Gateway {
+  message HostKey {
+    string key = 1;
+    string fingerprint = 2;
+  }
+
+  string id = 1;
+  string range = 2;
+  string address = 3;
+  uint32 port = 4;
+  string held = 5;
+  optional string to = 6;
+  repeated string from = 7;
+  HostKey host_key = 8;
+  repeated SshKey keys = 9;
+  string name = 10;
+  map<string, string> labels = 11;
+  repeated string tags = 12;
+  google.protobuf.Timestamp made = 13;
+}
+
+message KeptGateway {
+  Gateway gateway = 1;
+  bytes host_key = 2;
+}
+
+message NoSuchGateway {
+  string gateway = 1;
+}
+
+message NoSuchSshKey {
+  string key = 1;
+}
+
+message NotAKey {}
+
+message NotABlock {
+  string block = 1;
+}
+
+message KeyTwice {
+  string key = 1;
+}
+
+enum Challenge {
+  CHALLENGE_HTTP_01 = 0;
+  CHALLENGE_DNS_01 = 1;
+}
+
+message Ca {
+  string name = 1;
+  string certificate = 2;
+  string key = 3;
+  optional uint32 days = 4;
+}
+
+message Acme {
+  message Account {
+    string key_id = 1;
+    string key = 2;
+  }
+
+  string name = 1;
+  string directory = 2;
+  optional string email = 3;
+  Account account = 4;
+  Challenge challenge = 5;
+  repeated Challenge challenges = 6;
+}
+
+message Issuer {
+  oneof kind {
+    Ca ca = 1;
+    Acme acme = 2;
+  }
+}
+
+message IssuerSeen {
+  message Ca {
+    string name = 1;
+    string certificate = 2;
+    optional uint32 days = 3;
+  }
+
+  message Acme {
+    message Account {
+      string key_id = 1;
+    }
+
+    string name = 1;
+    string directory = 2;
+    optional string email = 3;
+    Account account = 4;
+    Challenge challenge = 5;
+    repeated Challenge challenges = 6;
+  }
+
+  oneof kind {
+    Ca ca = 1;
+    Acme acme = 2;
+  }
+}
+
+message Certificate {
+  message FromSecrets {
+    virtax.machine.SecretRef certificate = 1;
+    virtax.machine.SecretRef key = 2;
+  }
+
+  message FromIssuer {
+    string issuer = 1;
+  }
+
+  enum State {
+    STATE_PENDING = 0;
+    STATE_ISSUED = 1;
+    STATE_FAILED = 2;
+    STATE_EXPIRED = 3;
+  }
+
+  string id = 1;
+  repeated string hostnames = 2;
+  oneof source {
+    FromSecrets secrets = 3;
+    FromIssuer issuer = 4;
+  }
+  State state = 5;
+  optional string why = 6;
+  google.protobuf.Timestamp expires = 7;
+  string name = 8;
+  map<string, string> labels = 9;
+  repeated string tags = 10;
+  google.protobuf.Timestamp made = 11;
+}
+
+message KeptCertificate {
+  Certificate certificate = 1;
+  bytes key = 2;
+  string chain = 3;
+  optional string alone = 4;
+  bool renewing = 5;
+  // The order made for it that the authority may still answer.
+  Ordered ordered = 6;
+}
+
+message Ordered {
+  string url = 1;
+  // The key the order is finalized with, sealed; empty before finalize.
+  bytes key = 2;
+  // When the order was made, in seconds since the epoch.
+  int64 at = 3;
+}
+
+message OwnName {
+  enum Program {
+    PROGRAM_API = 0;
+    PROGRAM_CONSOLE = 1;
+  }
+  Program program = 1;
+  string hostname = 2;
+  string certificate = 3;
+  repeated string from = 4;
+}
+
+message Http01 {
+  string token = 1;
+  string answer = 2;
+  string hostname = 3;
+  string certificate = 4;
+}
+
+message AcmeAccount {
+  string issuer = 1;
+  string directory = 2;
+  bytes credentials = 3;
+}
+
+message DnsProof {
+  string name = 1;
+  string value = 2;
+}
+
+message NoSuchIssuer {
+  string issuer = 1;
+}
+
+message NoSuchCertificate {
+  string certificate = 1;
+}
+
+message NoIssuer {}
+
+message OutsideZones {
+  string hostname = 1;
+}
+
+message NotCovered {
+  string certificate = 1;
+  string hostname = 2;
+}
+
+message CannotProveWildcard {
+  string hostname = 1;
+}
+
+message NotACertificate {
+  virtax.machine.SecretRef certificate = 1;
+  virtax.machine.SecretRef key = 2;
+}
+
+message NotIssued {
+  string certificate = 1;
+}
+
+message CertificateInUse {
+  string certificate = 1;
+}

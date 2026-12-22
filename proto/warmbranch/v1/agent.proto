@@ -1,0 +1,81 @@
+syntax = "proto3";
+
+package warmbranch.v1;
+
+// Guest agent served inside each unmodified PostgreSQL VM over the Virtax
+// guest-service Unix socket (/run/virtax/services/warmbranch-guest.sock).
+service Agent {
+  // Inspect live PostgreSQL execution state, buffer pool residency, WAL LSN,
+  // and Virtax lifecycle hooks observed so far.
+  rpc Inspect(InspectRequest) returns (InspectReply);
+
+  // Prepare the source PostgreSQL instance for a coordinated live Point
+  // capture OUTSIDE the 5-second before-capture hook budget.
+  rpc PrepareCapture(PrepareCaptureRequest) returns (PrepareCaptureReply);
+
+  // Verify a newly forked branch before publishing its endpoint: terminate
+  // stale inherited external backends, verify postmaster start timestamp
+  // continuity (no crash-recovery restart), and run a non-mutating write probe.
+  rpc VerifyBranch(VerifyBranchRequest) returns (VerifyBranchReply);
+}
+
+message InspectRequest {
+  string database = 1;
+  string target_relation = 2;
+}
+
+message InspectReply {
+  bool ok = 1;
+  string machine_id = 2;
+  string branch_name = 3;
+  string state = 4;
+  string pg_version = 5;
+  string postmaster_start_time = 6;
+  string current_wal_lsn = 7;
+  bool in_recovery = 8;
+  uint64 database_size_bytes = 9;
+  string shared_buffers = 10;
+  uint32 active_client_backends = 11;
+  uint64 resident_buffers_total = 12;
+  uint64 resident_buffers_target = 13;
+  repeated string hooks_seen = 14;
+  string error = 15;
+}
+
+message PrepareCaptureRequest {
+  string database = 1;
+  string target_relation = 2;
+  bool run_checkpoint = 3;
+  uint32 drain_timeout_ms = 4;
+}
+
+message PrepareCaptureReply {
+  bool ok = 1;
+  string postmaster_start_time = 2;
+  string current_wal_lsn = 3;
+  uint32 active_client_backends = 4;
+  uint64 resident_buffers_target = 5;
+  uint64 checkpoint_ms = 6;
+  string error = 7;
+}
+
+message VerifyBranchRequest {
+  string branch_name = 1;
+  string database = 2;
+  string target_relation = 3;
+  string expected_postmaster_start_time = 4;
+  bool check_writable = 5;
+}
+
+message VerifyBranchReply {
+  bool ok = 1;
+  string attested_machine_id = 2;
+  string postmaster_start_time = 3;
+  bool postmaster_preserved = 4;
+  bool in_recovery = 5;
+  bool writable = 6;
+  uint32 terminated_stale_backends = 7;
+  uint64 resident_buffers_target = 8;
+  repeated string hooks_seen = 9;
+  string error = 10;
+}

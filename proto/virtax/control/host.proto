@@ -1,0 +1,88 @@
+syntax = "proto3";
+
+package virtax.control.host;
+
+import "virtax/cluster/ingress.proto";
+import "virtax/machine/model.proto";
+
+service Host {
+  rpc Create(CreateRequest) returns (virtax.cluster.Host);
+  rpc Get(GetRequest) returns (virtax.cluster.Host);
+  rpc List(ListRequest) returns (ListAnswer);
+  rpc Update(UpdateRequest) returns (virtax.cluster.Host);
+  rpc Point(PointRequest) returns (virtax.cluster.Host);
+  rpc Certify(CertifyRequest) returns (virtax.cluster.Host);
+  rpc Allow(AllowRequest) returns (virtax.cluster.Host);
+  rpc ProxyProtocol(ProxyProtocolRequest) returns (virtax.cluster.Host);
+  rpc Ready(ReadyRequest) returns (virtax.cluster.Host);
+  rpc Remove(RemoveRequest) returns (RemoveAnswer);
+}
+
+message CertificateChoice {
+  oneof choice {
+    string certificate = 1;
+    string issuer = 2;
+  }
+}
+
+message CreateRequest {
+  string hostname = 1;
+  optional virtax.cluster.Mode mode = 2;
+  virtax.cluster.HostTarget to = 3;
+  CertificateChoice certificate = 4;
+  virtax.machine.AddressBlocks from = 5;
+  optional bool proxy_protocol = 6;
+  virtax.machine.Described described = 7;
+  optional bool wakes = 8;
+}
+
+message GetRequest {
+  string host = 1;
+}
+
+message ListRequest {
+  optional string machine = 1;
+  optional string certificate = 2;
+  virtax.machine.Matching matching = 3;
+}
+
+message ListAnswer {
+  repeated virtax.cluster.Host hosts = 1;
+}
+
+message UpdateRequest {
+  string host = 1;
+  virtax.machine.Described described = 2;
+}
+
+message PointRequest {
+  string host = 1;
+  virtax.cluster.HostTarget to = 2;
+}
+
+message CertifyRequest {
+  string host = 1;
+  CertificateChoice certificate = 2;
+}
+
+message AllowRequest {
+  string host = 1;
+  virtax.machine.AddressBlocks from = 2;
+}
+
+message ProxyProtocolRequest {
+  string host = 1;
+  bool on = 2;
+}
+
+message ReadyRequest {
+  string host = 1;
+}
+
+message RemoveRequest {
+  string host = 1;
+}
+
+message RemoveAnswer {
+  string removed = 1;
+}

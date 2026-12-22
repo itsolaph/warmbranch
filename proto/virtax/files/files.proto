@@ -1,0 +1,176 @@
+syntax = "proto3";
+
+package virtax.files;
+
+import "google/protobuf/timestamp.proto";
+
+service Files {
+  rpc Read(ReadRequest) returns (stream Read);
+  rpc Write(stream WriteRequest) returns (Entry);
+  rpc Stat(StatRequest) returns (Entry);
+  rpc List(ListRequest) returns (stream Entry);
+  rpc Mkdir(MkdirRequest) returns (Entry);
+  rpc Remove(RemoveRequest) returns (RemoveAnswer);
+  rpc Rename(RenameRequest) returns (Entry);
+  rpc Realpath(RealpathRequest) returns (RealpathAnswer);
+}
+
+enum EntryType {
+  ENTRY_TYPE_FILE = 0;
+  ENTRY_TYPE_DIRECTORY = 1;
+  ENTRY_TYPE_SYMLINK = 2;
+  ENTRY_TYPE_OTHER = 3;
+}
+
+message Entry {
+  bytes name = 1;
+  bytes path = 2;
+  EntryType type = 3;
+  optional EntryType target = 4;
+  uint64 size = 5;
+  uint32 mode = 6;
+  google.protobuf.Timestamp modified = 7;
+  uint32 uid = 8;
+  uint32 gid = 9;
+  optional bytes symlink = 10;
+}
+
+message Chunk {
+  bytes bytes = 1;
+}
+
+message End {
+  uint64 sent = 1;
+}
+
+message Read {
+  oneof read {
+    Entry entry = 1;
+    Chunk chunk = 2;
+    End end = 3;
+  }
+}
+
+message ReadRequest {
+  bytes path = 1;
+  optional uint64 offset = 2;
+  optional uint64 length = 3;
+  optional string user = 4;
+}
+
+message WriteRequest {
+  bytes path = 1;
+  optional uint32 mode = 2;
+  optional uint64 size = 3;
+  Chunk bytes = 4;
+  optional string user = 5;
+}
+
+message StatRequest {
+  bytes path = 1;
+  optional string user = 2;
+}
+
+message ListRequest {
+  bytes path = 1;
+  optional string user = 2;
+}
+
+message MkdirRequest {
+  bytes path = 1;
+  optional uint32 mode = 2;
+  optional string user = 3;
+}
+
+message RemoveRequest {
+  bytes path = 1;
+  optional bool recursive = 2;
+  optional string user = 3;
+}
+
+message RemoveAnswer {
+  bytes removed = 1;
+}
+
+message RenameRequest {
+  bytes from = 1;
+  bytes to = 2;
+  optional bool overwrite = 3;
+  optional string user = 4;
+}
+
+message RealpathRequest {
+  bytes path = 1;
+  optional string user = 2;
+}
+
+message RealpathAnswer {
+  bytes path = 1;
+}
+
+message NotFound {
+  bytes path = 1;
+}
+
+message Denied {
+  bytes path = 1;
+}
+
+message Exists {
+  bytes path = 1;
+}
+
+message IsDirectory {
+  bytes path = 1;
+}
+
+message NotDirectory {
+  bytes path = 1;
+}
+
+message NotEmpty {
+  bytes path = 1;
+}
+
+message NotRegular {
+  bytes path = 1;
+}
+
+message Busy {
+  bytes path = 1;
+}
+
+message CrossDevice {
+  bytes path = 1;
+}
+
+message ReadOnly {
+  bytes path = 1;
+}
+
+message Loop {
+  bytes path = 1;
+}
+
+message TooLong {
+  bytes path = 1;
+}
+
+message BadPath {}
+
+message NoSuchUser {
+  string user = 1;
+}
+
+message SizeMismatch {
+  uint64 said = 1;
+  uint64 arrived = 2;
+}
+
+message NoSpace {
+  bytes path = 1;
+}
+
+message IoError {
+  bytes path = 1;
+}

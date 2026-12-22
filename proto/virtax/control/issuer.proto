@@ -1,0 +1,26 @@
+syntax = "proto3";
+
+package virtax.control.issuer;
+
+import "virtax/cluster/ingress.proto";
+
+service Issuer {
+  rpc Get(GetRequest) returns (GetAnswer);
+  rpc List(ListRequest) returns (ListAnswer);
+}
+
+message GetRequest {
+  string issuer = 1;
+}
+
+message GetAnswer {
+  virtax.cluster.IssuerSeen issuer = 1;
+  bool default = 2;
+}
+
+message ListRequest {}
+
+message ListAnswer {
+  repeated virtax.cluster.IssuerSeen issuers = 1;
+  optional string default = 2;
+}

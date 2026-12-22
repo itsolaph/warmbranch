@@ -1,0 +1,71 @@
+syntax = "proto3";
+
+package virtax.control.port;
+
+import "virtax/cluster/ingress.proto";
+import "virtax/machine/model.proto";
+
+service Port {
+  rpc Allocate(AllocateRequest) returns (virtax.cluster.PublicPort);
+  rpc Get(GetRequest) returns (virtax.cluster.PublicPort);
+  rpc List(ListRequest) returns (ListAnswer);
+  rpc Update(UpdateRequest) returns (virtax.cluster.PublicPort);
+  rpc Point(PointRequest) returns (virtax.cluster.PublicPort);
+  rpc Allow(AllowRequest) returns (virtax.cluster.PublicPort);
+  rpc Release(ReleaseRequest) returns (ReleaseAnswer);
+}
+
+message AllocateRequest {
+  string range = 1;
+  virtax.cluster.Protocol protocol = 2;
+  optional string address = 3;
+  virtax.machine.PortOrRange port = 4;
+  virtax.cluster.Target to = 5;
+  virtax.machine.AddressBlocks from = 6;
+  virtax.machine.Described described = 7;
+}
+
+message GetRequest {
+  string port = 1;
+}
+
+message ListRequest {
+  optional string range = 1;
+  optional string machine = 2;
+  virtax.machine.Matching matching = 3;
+}
+
+message ListAnswer {
+  repeated virtax.cluster.PublicPort ports = 1;
+}
+
+message UpdateRequest {
+  string port = 1;
+  virtax.machine.Described described = 2;
+}
+
+message PointRequest {
+  string port = 1;
+  virtax.cluster.Target to = 2;
+}
+
+message AllowRequest {
+  string port = 1;
+  virtax.machine.AddressBlocks from = 2;
+}
+
+message ReleaseRequest {
+  string port = 1;
+}
+
+message ReleaseAnswer {
+  string released = 1;
+}
+
+// The answer to a number above 65535 where a port is asked for or pointed at,
+// and to a span one of whose ends is above 65535 or that ends before it
+// begins: the number or the span as it was asked.
+message NotAPort {
+  optional uint32 port = 1;
+  virtax.machine.PortRange ports = 2;
+}

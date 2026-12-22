@@ -1,0 +1,30 @@
+syntax = "proto3";
+
+package virtax.init;
+
+service Root {
+  rpc Which(WhichRequest) returns (WhichAnswer);
+  rpc Replace(ReplaceRequest) returns (ReplaceAnswer);
+}
+
+message WhichRequest {}
+
+message WhichAnswer {
+  string library = 1;
+}
+
+message ReplaceRequest {
+  string library = 1;
+}
+
+message ReplaceAnswer {
+  string library = 1;
+}
+
+message NoSuchLibrary {
+  string library = 1;
+}
+
+message NotALibrary {
+  string library = 1;
+}

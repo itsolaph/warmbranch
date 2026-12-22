@@ -1,0 +1,694 @@
+syntax = "proto3";
+
+package virtax.machine;
+
+import "google/protobuf/timestamp.proto";
+import "virtax/machine/machine.proto";
+
+message Labels {
+  map<string, string> labels = 1;
+}
+
+message Tags {
+  repeated string tags = 1;
+}
+
+message Described {
+  optional string name = 1;
+  optional Labels labels = 2;
+  optional Tags tags = 3;
+}
+
+message Made {
+  google.protobuf.Timestamp made = 1;
+}
+
+message Matching {
+  optional string name = 1;
+  map<string, string> labels = 2;
+  repeated string tags = 3;
+}
+
+message OverLimit {
+  enum What {
+    WHAT_NAME = 0;
+    WHAT_LABELS = 1;
+    WHAT_KEY = 2;
+    WHAT_VALUE = 3;
+    WHAT_TAGS = 4;
+    WHAT_TAG = 5;
+    WHAT_RULES = 6;
+    WHAT_FROM = 7;
+    WHAT_NAMES = 8;
+    WHAT_TARGETS = 9;
+  }
+  What what = 1;
+}
+
+message NotAName {
+  string name = 1;
+}
+
+// A rule whose action or protocol is none of those a rule may have, whose
+// block of addresses is none, or that names a port that is not one or a span
+// that ends before it begins: no rule is taken in part.
+message RuleNotRead {
+  enum What {
+    WHAT_ACTION = 0;
+    WHAT_TO = 1;
+    WHAT_PROTOCOL = 2;
+    WHAT_PORTS = 3;
+  }
+  // Which of the rules, counted from the first as 0.
+  uint32 rule = 1;
+  What what = 2;
+}
+
+message Network {
+  string id = 1;
+  string name = 2;
+  map<string, string> labels = 3;
+  repeated string tags = 4;
+  google.protobuf.Timestamp made = 5;
+  // The addresses the nets on this network are given, as an IPv4 block, when
+  // the network was made with a range of its own.
+  optional string range = 6;
+  // What the network is connected to outside the cluster, with what the
+  // cluster's hosts last said of it; none on a network of the cluster's
+  // own. Only an answer has it: the cluster's state keeps a network as a
+  // KeptNetwork, whose field 7 is the Extern a caller sent, so that the
+  // seen numbers never reach a row or the log.
+  optional ExternSeen extern = 7;
+}
+
+// What a network is connected to outside the cluster.
+message Extern {
+  oneof kind {
+    Evpn evpn = 1;
+  }
+}
+
+// A routed network of an EVPN fabric, as a caller names it.
+message Evpn {
+  uint32 vni = 1;
+  repeated string import = 2;
+  repeated string export = 3;
+}
+
+// A change of the route targets of a connected network: each list given
+// replaces the one it had, and one not given stays as it is.
+message ExternChange {
+  oneof kind {
+    EvpnChange evpn = 1;
+  }
+}
+
+message EvpnChange {
+  optional Targets import = 1;
+  optional Targets export = 2;
+}
+
+message Targets {
+  repeated string targets = 1;
+}
+
+// A connected network as it is read back: what the caller said of the
+// fabric, and what the cluster's hosts last said of it. Its fields 1 to 3
+// are Evpn's, so an Extern's bytes read as an ExternSeen with nothing seen.
+message ExternSeen {
+  oneof kind {
+    EvpnSeen evpn = 1;
+  }
+}
+
+message EvpnSeen {
+  uint32 vni = 1;
+  repeated string import = 2;
+  repeated string export = 3;
+  Routes routes = 4;
+  Sessions sessions = 5;
+  // When a host last said any of this; none until one has.
+  google.protobuf.Timestamp said = 6;
+}
+
+message Routes {
+  // Routes of the fabric taken in, on the host that holds the most.
+  uint64 learned = 1;
+  // Routes the cluster's hosts announce, added up.
+  uint64 announced = 2;
+}
+
+message Sessions {
+  // The sessions with the fabric up, over every host that has an endpoint,
+  // and how many the hosts' configurations name.
+  uint32 up = 1;
+  uint32 of = 2;
+}
+
+message NotAVni {
+  uint64 vni = 1;
+}
+
+message NotATarget {
+  string target = 1;
+}
+
+message NoTargets {
+  enum Missing {
+    MISSING_UNSPECIFIED = 0;
+    MISSING_IMPORT = 1;
+    MISSING_EXPORT = 2;
+  }
+  Missing missing = 1;
+}
+
+message NoRangeGiven {}
+
+message InOwnAddresses {
+  string range = 1;
+  string addresses = 2;
+}
+
+message NotConnected {
+  string network = 1;
+}
+
+message NetConnected {
+  string machine = 1;
+  string net = 2;
+}
+
+message NoEndpointThere {
+  string node = 1;
+}
+
+// A routed network or route targets the cluster's configuration reserves:
+// the number when it is the reserved thing, and each reserved target the
+// request names, importing or exporting.
+message ReservedInTheFabric {
+  optional uint32 vni = 1;
+  repeated string targets = 2;
+}
+
+message NotOfTheNetwork {
+  string address = 1;
+  string range = 2;
+}
+
+message RangeTaken {
+  string range = 1;
+  optional string network = 2;
+  optional string address = 3;
+}
+
+message NotInAddresses {
+  string range = 1;
+  string addresses = 2;
+}
+
+message ImageSays {
+  string image = 1;
+  repeated string command = 2;
+  repeated string args = 3;
+  map<string, string> env = 4;
+  optional string workdir = 5;
+  optional string user = 6;
+  optional string stop_signal = 7;
+}
+
+message Disk {
+  string id = 1;
+  uint64 size = 2;
+  bool ready = 3;
+  bool frozen = 4;
+  ImageSays says = 5;
+  optional string failed = 6;
+  string name = 7;
+  map<string, string> labels = 8;
+  repeated string tags = 9;
+  google.protobuf.Timestamp made = 10;
+  optional string waiting = 11;
+  // Why what the disk holds cannot be vouched for, from rules 5.
+  optional string doubtful = 12;
+  // From rules 8, for a disk made from an image: the architecture of the
+  // image's variant it holds, kept with every copy. Absent for a disk made
+  // empty or from a URL, and for one made from an image before rules 8,
+  // which is x86-64.
+  optional Architecture architecture = 13;
+  // There when the disk is pinned: how far the cluster has got with keeping
+  // it on every worker of its architecture.
+  Pinned pinned = 14;
+}
+
+// How far the cluster has got with keeping a pinned disk or point on every
+// worker that could run a machine made from it.
+message Pinned {
+  // The workers that have all of it on their own disks now.
+  repeated string on = 1;
+  // How many workers it is to be on: those it was pinned to, or else every
+  // worker of its architecture. It is on all of them when on names that many.
+  uint32 workers = 2;
+  // Why a worker has not all of it yet, in words, when that is known.
+  optional string waiting = 3;
+  // The workers it is pinned to, when it was pinned to some and not to all;
+  // workers is then how many they are.
+  repeated string to = 4;
+}
+
+enum Kind {
+  KIND_OCI = 0;
+  KIND_EFI = 1;
+}
+
+message PortRange {
+  uint32 from = 1;
+  uint32 to = 2;
+}
+
+message PortOrRange {
+  oneof port_or_range {
+    uint32 port = 1;
+    PortRange ports = 2;
+  }
+}
+
+message Rule {
+  enum Action {
+    ACTION_ALLOW = 0;
+    ACTION_DENY = 1;
+  }
+  enum Protocol {
+    PROTOCOL_TCP = 0;
+    PROTOCOL_UDP = 1;
+    PROTOCOL_ICMP = 2;
+  }
+  Action action = 1;
+  string to = 2;
+  optional Protocol protocol = 3;
+  repeated PortOrRange ports = 4;
+}
+
+message Rules {
+  repeated Rule rules = 1;
+}
+
+message Egress {
+  oneof egress {
+    bool everything = 1;
+    Rules rules = 2;
+  }
+}
+
+message BlockDevice {
+  string name = 1;
+  string disk = 2;
+  optional string mount_at = 3;
+}
+
+message NetDevice {
+  string name = 1;
+  string network = 2;
+  optional string address = 3;
+  Egress egress = 4;
+  repeated string names = 5;
+  // From rules 7: the routed network whose scope the address is in, by its
+  // number in the fabric; none for the cluster's own addresses.
+  optional uint32 scope = 6;
+}
+
+message Device {
+  oneof kind {
+    BlockDevice block = 1;
+    NetDevice net = 2;
+  }
+}
+
+message Size {
+  uint32 cpus = 1;
+  uint64 memory = 2;
+  MostGiven most = 3;
+}
+
+// The most a machine may be grown to, as a caller gives it: each half on its
+// own. A half left out is the start's own value, so that half does not grow.
+message MostGiven {
+  optional uint32 cpus = 1;
+  optional uint64 memory = 2;
+}
+
+message Shape {
+  uint32 cpus = 1;
+  uint64 memory = 2;
+  Most most = 3;
+  Kind kind = 4;
+  repeated Device devices = 5;
+}
+
+enum WhenItEnds {
+  WHEN_IT_ENDS_STOP = 0;
+  WHEN_IT_ENDS_RESTART = 1;
+  WHEN_IT_ENDS_RESTART_ON_FAILURE = 2;
+}
+
+message Run {
+  repeated string command = 1;
+  repeated string args = 2;
+  optional string workdir = 3;
+  optional string user = 4;
+  optional WhenItEnds when_it_ends = 5;
+  optional string stop_signal = 6;
+}
+
+message SecretRef {
+  string store = 1;
+  string name = 2;
+}
+
+message EnvValue {
+  oneof env_value {
+    string value = 1;
+    SecretRef secret = 2;
+  }
+}
+
+message SecretFile {
+  string path = 1;
+  SecretRef secret = 2;
+  optional uint32 mode = 3;
+  optional string user = 4;
+}
+
+message Environment {
+  map<string, EnvValue> env = 1;
+  repeated string env_from = 2;
+  repeated SecretFile files = 3;
+}
+
+message UsesService {
+  string service = 1;
+  optional string config = 2;
+}
+
+message Inside {
+  Run run = 1;
+  Environment environment = 2;
+  repeated UsesService services = 3;
+}
+
+message FromOci {
+  string disk = 1;
+  Size size = 2;
+  Inside inside = 3;
+  // From rules 8, for an arm64 machine: its interrupt controller, said
+  // outright; when not said, gic-v3 where an arm64 worker of the cluster
+  // gives one, gic-v2 where none does.
+  optional InterruptController interrupt_controller = 4;
+}
+
+message FromEfi {
+  string disk = 1;
+  Size size = 2;
+  // From rules 8: the architecture of the system on the disk, said
+  // outright; when not said, the cluster's default.
+  optional Architecture architecture = 3;
+}
+
+// From rules 8: what a machine needs of the worker it runs on, key by key:
+// the architecture first, and for now alone. A machine or a point without
+// it, as every one made before rules 8, needs x86-64.
+message Needs {
+  Architecture architecture = 1;
+  // For an arm64 machine with a gic-v2; absent for one with a gic-v3, as for
+  // every arm64 machine made before the key, and for an x86-64 machine,
+  // which needs none.
+  optional InterruptController interrupt_controller = 2;
+}
+
+// From rules 8: what a node's host has of what a machine can need, key by
+// key, in the shape of Needs.
+message Has {
+  Architecture architecture = 1;
+  // For an arm64 worker that gives a GICv2: every interrupt controller its
+  // host's KVM gives a machine. Empty for one that gives a GICv3 alone, as
+  // for every arm64 worker of a build before the key, and for an x86-64
+  // worker.
+  repeated InterruptController interrupt_controllers = 2;
+}
+
+message FromPoint {
+  string point = 1;
+  string disk = 2;
+}
+
+message Start {
+  oneof from {
+    FromOci oci = 1;
+    FromEfi efi = 2;
+    FromPoint point = 3;
+  }
+}
+
+message PointDisk {
+  string name = 1;
+  string disk = 2;
+}
+
+message Point {
+  string id = 1;
+  string of = 2;
+  Shape shape = 3;
+  repeated PointDisk disks = 4;
+  bool ready = 5;
+  string name = 6;
+  map<string, string> labels = 7;
+  repeated string tags = 8;
+  google.protobuf.Timestamp made = 9;
+  Inside inside = 10;
+  // Why the point can never become ready; absent while it can.
+  optional string failed = 11;
+  // Why what the point holds cannot be vouched for, from rules 5.
+  optional string doubtful = 12;
+  // From rules 8: what its machine needed of a worker, and a machine made
+  // from it needs; x86-64 when absent.
+  optional Needs needs = 13;
+  // There when the point is pinned: how far the cluster has got with keeping
+  // it on every worker of its architecture.
+  Pinned pinned = 14;
+}
+
+message PointFailed {
+  string point = 1;
+  string why = 2;
+}
+
+message NoSuchNetwork {
+  string network = 1;
+}
+
+message NoSuchDisk {
+  string disk = 1;
+}
+
+message NoSuchPoint {
+  string point = 1;
+}
+
+message NetworkInUse {
+  string network = 1;
+}
+
+message DiskInUse {
+  string disk = 1;
+  string machine = 2;
+}
+
+message DiskFrozen {
+  string disk = 1;
+}
+
+message DiskHeld {
+  string disk = 1;
+  string point = 2;
+}
+
+// Another worker has not let the disk go yet: it still has it open, from a
+// machine it had it for. The caller asks again once it has, which it does on
+// its own.
+message DiskNotLetGo {
+  string disk = 1;
+  string worker = 2;
+}
+
+// The disk was let go by a move that did not finish, and its newest writes
+// were never made whole in the pool: it is not copied, nor its machine
+// captured, until starting its machine and stopping it once makes it whole.
+message DiskNotWhole {
+  string disk = 1;
+  // The one worker that can still make the disk whole, when only one can:
+  // what was never made whole lies under the disk's newest writes, and only
+  // the worker that still has it can finish it. The machine has to run on
+  // that worker for it.
+  optional string worker = 2;
+}
+
+message NeverReady {
+  string disk = 1;
+  string why = 2;
+}
+
+message NotMoving {
+  string machine = 1;
+}
+
+message NotReady {
+  oneof what {
+    string disk = 1;
+    string point = 2;
+  }
+}
+
+message NameTwice {
+  string name = 1;
+}
+
+message NothingToRun {
+  string disk = 1;
+}
+
+message NotSmaller {
+  uint64 size = 1;
+}
+
+message Mismatch {
+  string device = 1;
+}
+
+message AddressTaken {
+  string address = 1;
+}
+
+message NoInit {
+  string machine = 1;
+}
+
+// A worker named in a pin is of another architecture than what is pinned.
+message WorkerOtherArchitecture {
+  string worker = 1;
+  Architecture architecture = 2;
+  Architecture pinned = 3;
+}
+
+// A worker's own disk has no room to keep all of a disk or a point that is
+// to be pinned.
+message NoRoomToPin {
+  string worker = 1;
+  uint64 lacks = 2;
+}
+
+message NoRoom {
+  // In words, when it says more than the reason does.
+  optional string why = 1;
+  // From rules 8, for a worker named outright: what it lacks of what the
+  // machine needs.
+  repeated Lacking lacks = 2;
+}
+
+// From rules 8: one key of a machine's needs a worker does not cover.
+message Lacking {
+  oneof key {
+    ArchitectureLacking architecture = 1;
+    InterruptControllerLacking interrupt_controller = 2;
+  }
+}
+
+message InterruptControllerLacking {
+  repeated InterruptController has = 1;
+  InterruptController needs = 2;
+}
+
+// From rules 8: an arm64 machine with a gic-v2 asked for more than 8
+// processors, to start with or as the most it may be grown to.
+message GicV2Processors {
+  uint32 cpus = 1;
+}
+
+// From rules 8: an interrupt controller said for a machine that is not of
+// arm64.
+message NoInterruptControllerThere {
+  Architecture architecture = 1;
+}
+
+message ArchitectureLacking {
+  Architecture has = 1;
+  Architecture needs = 2;
+}
+
+// From rules 8: an efi machine of an architecture whose firmware virtax does
+// not carry yet.
+message NoFirmwareThere {
+  Architecture architecture = 1;
+}
+
+// The answer to a plug or an unplug for an arm64 machine that is not
+// stopped: its guest would not learn that the device came or went, so
+// nothing is changed.
+message NoPlugThere {
+  Architecture architecture = 1;
+}
+
+// From rules 8: a machine made with a boot disk of another architecture.
+message OtherArchitecture {
+  string disk = 1;
+  Architecture disk_architecture = 2;
+  Architecture machine = 3;
+}
+
+message SecretStore {
+  string id = 1;
+  repeated string secrets = 2;
+  string name = 3;
+  map<string, string> labels = 4;
+  repeated string tags = 5;
+  google.protobuf.Timestamp made = 6;
+}
+
+message NoSuchStore {
+  string store = 1;
+}
+
+message RegistryCredential {
+  string id = 1;
+  string registry = 2;
+  string username = 3;
+  optional SecretRef secret = 4;
+  string name = 5;
+  map<string, string> labels = 6;
+  repeated string tags = 7;
+  google.protobuf.Timestamp made = 8;
+}
+
+message NoSuchCredential {
+  string credential = 1;
+}
+
+message OtherRegistry {
+  string credential = 1;
+  string registry = 2;
+  string image = 3;
+}
+
+message NoSuchSecret {
+  SecretRef secret = 1;
+}
+
+message SecretInUse {
+  SecretRef secret = 1;
+}
+
+message StoreInUse {
+  string store = 1;
+}
+
+message AddressBlocks {
+  repeated string blocks = 1;
+}

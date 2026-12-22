@@ -1,0 +1,218 @@
+syntax = "proto3";
+
+package virtax.cluster;
+
+import "virtax/machine/model.proto";
+import "virtax/cluster/changes.proto";
+import "virtax/cluster/cluster.proto";
+import "virtax/cluster/ingress.proto";
+import "virtax/cluster/access.proto";
+import "virtax/cluster/storage.proto";
+
+service Nodes {
+  rpc Propose(ProposeRequest) returns (ProposeAnswer);
+  rpc Usage(UsageRequest) returns (UsageAnswer);
+  rpc Here(HereRequest) returns (HereAnswer);
+  rpc Keys(KeysRequest) returns (KeysAnswer);
+  rpc Compact(CompactRequest) returns (CompactAnswer);
+  // The volumes of one disk, those whose chain has one layer, or every
+  // volume when neither is given, as this node's agreed state has them:
+  // read only, for the operator.
+  rpc Volumes(VolumesRequest) returns (VolumesAnswer);
+  // When this control node, as the leader, raises the cluster's rules: asked
+  // by a control node that does not lead, to say it in its version answer.
+  rpc RaiseDue(RaiseDueRequest) returns (RaiseDueAnswer);
+  rpc UsageReports(UsageReportsRequest) returns (UsageReportsAnswer);
+  // What the workers last said of each connected network, as the leader
+  // heard it since it began to lead: asked by a control node that does not
+  // lead, to answer with. Never agreed.
+  rpc Seen(SeenRequest) returns (SeenAnswer);
+}
+
+message SeenRequest {}
+
+message SeenAnswer {
+  repeated NetworkFigures networks = 1;
+}
+
+message NetworkFigures {
+  string network = 1;
+  uint64 learned = 2;
+  uint64 announced = 3;
+  optional uint64 said_ns = 4;
+}
+
+message RaiseDueRequest {}
+
+message UsageReportsRequest {}
+
+// How the cluster sends its usage reports, as the leader says it: the
+// control API's Reporting, encoded; none from a control node that does not
+// lead.
+message UsageReportsAnswer {
+  optional bytes reporting = 1;
+}
+
+message RaiseDueAnswer {
+  // The rules it raises to, when it watches a raise.
+  optional uint32 to = 1;
+  // When, in nanoseconds since the Unix epoch.
+  optional uint64 due_ns = 2;
+}
+
+message VolumesRequest {
+  oneof of {
+    string disk = 1;
+    string layer = 2;
+  }
+}
+
+message VolumesAnswer {
+  repeated VolumeLook volumes = 1;
+}
+
+message VolumeLook {
+  string name = 1;
+  // The worker that has the volume open, and the one that still has it
+  // until it says it let it go.
+  optional string open = 2;
+  optional string held = 3;
+  // Its chain from the bottom up, the live layer last.
+  repeated LayerLook chain = 4;
+}
+
+message LayerLook {
+  string layer = 1;
+  bool live = 2;
+  bool whole = 3;
+  // Segments of the pool granted to the layer.
+  uint32 segments = 4;
+}
+
+message ProposeRequest {
+  string from = 1;
+  Change change = 2;
+  optional TraceContext trace = 3;
+}
+
+message ProposeAnswer {
+  uint64 at = 1;
+  bytes outcome = 2;
+}
+
+message Usage {
+  double load = 1;
+  double cpu = 2;
+  double memory = 3;
+  uint32 cpus = 4;
+  uint64 memory_total = 5;
+  optional uint64 memory_in_use = 6;
+  Overcommit overcommit = 7;
+  // Bytes of the memory not in use that the kernel would have to reclaim,
+  // page cache above all, to hand out; absent means not said.
+  optional uint64 memory_reclaimable = 8;
+  // Bytes of the machines' memory put away on the worker's own disk, and the
+  // room left for more; absent on a worker that puts none away.
+  optional uint64 memory_put_away = 9;
+  optional uint64 put_away_room = 10;
+  repeated PoolStretch pool = 11;
+  uint64 segment = 12;
+  repeated PoolSeen volumes = 13;
+  // Bytes of the worker's own disk for local data: its size, what is in use
+  // on it, what is not in the pool yet and what is in the pool as well;
+  // absent means not said.
+  optional uint64 disk = 14;
+  optional uint64 disk_used = 15;
+  optional uint64 disk_unpushed = 16;
+  optional uint64 disk_cached = 17;
+  // The endpoint of the worker's host in a fabric and its sessions, as its
+  // speaker says now; none on a worker without one.
+  optional EndpointSeen endpoint = 18;
+  // For each connected network, what this worker's host has learned and
+  // announced for it, as its speaker says now.
+  repeated NetworkSeen networks = 19;
+  // What the worker's host has, as its program knows it: its architecture
+  // first. A leader of rules 8 keeps it.
+  optional virtax.machine.Has has = 20;
+  // How far each layer that was ordered pinned is on the worker's own disk,
+  // as its storage server told it. A leader of rules 9 keeps it.
+  repeated PinnedHere pinned = 21;
+}
+
+message PinnedHere {
+  // A disk's or a memory layer, or a point's state as its state layer.
+  StoredLayerName of = 1;
+  bool whole = 2;
+  // The room the worker's own disk is short of for it.
+  optional uint64 lacks = 3;
+}
+
+message NetworkSeen {
+  string network = 1;
+  uint64 learned = 2;
+  uint64 announced = 3;
+}
+
+message UsageRequest {
+  string from = 1;
+  Usage usage = 2;
+  string build = 3;
+  optional string held = 4;
+  Applies applies = 5;
+}
+
+message UsageAnswer {}
+
+message HereRequest {
+  string from = 1;
+  IngressConfig config = 2;
+  string build = 3;
+  optional string held = 4;
+  Applies applies = 5;
+  // How large the ingress node's host is; a leader of rules 6 keeps it.
+  optional Sized size = 6;
+  // What the ingress node's host has; a leader of rules 8 keeps it.
+  optional virtax.machine.Has has = 7;
+}
+
+message HereAnswer {}
+
+message KeysRequest {
+  string of = 1;
+}
+
+message KeysAnswer {
+  repeated ApiKey keys = 1;
+}
+
+message CompactRequest {}
+
+message CompactAnswer {
+  uint64 snapshot = 1;
+  uint64 purged = 2;
+}
+
+message NoLeader {}
+
+message OutcomeUnknown {
+  string why = 1;
+}
+
+message ChangeTooLarge {
+  uint64 size = 1;
+  uint64 most = 2;
+}
+
+// A change refused before it is proposed: one of the rows it makes has a
+// key longer than the store keeps.
+message KeyTooLong {
+  string kind = 1;
+  uint64 length = 2;
+  uint64 most = 3;
+}
+
+// A join refused for its node's name: longer than a name in DNS may be.
+message NodeNameTooLong {
+  uint64 length = 1;
+  uint64 most = 2;
+}

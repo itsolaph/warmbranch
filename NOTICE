@@ -1,0 +1,17 @@
+WarmBranch
+Copyright 2026 WarmBranch contributors
+
+This product includes vendored protocol buffer definitions from Virtax
+(https://github.com/boxd-sh/virtax, release v0.1.18 / edge proto ABI matching
+v0.1.17 commit 8257df1452b1a319fff4d8ae78135dc0499abeaa) under the Apache
+License, Version 2.0:
+
+  proto/virtax/machine/*        (from machine/proto/virtax/)
+  proto/virtax/not_given.proto  (from machine/proto/virtax/)
+  proto/virtax/cluster/*        (from cluster/proto/virtax/cluster/)
+  proto/virtax/control/*        (from control/api/proto/virtax/control/)
+  proto/virtax/init/*           (from guest/init/proto/virtax/init/)
+  proto/virtax/files/*          (from guest/init/proto/virtax/files/)
+
+  Copyright (c) 2026 Azin Tech Operating Company B.V.
+  Licensed under the Apache License, Version 2.0.

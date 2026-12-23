@@ -1,40 +1,87 @@
 # WarmBranch
 
-Memory-preserving live database branching for unmodified PostgreSQL (`postgres:17-alpine`) built on [Virtax](https://github.com/boxd-sh/virtax).
+Fork a running PostgreSQL 17 database on [Virtax](https://github.com/boxd-sh/virtax). Each branch gets its own writable data and starts with the source's populated `shared_buffers`. PostgreSQL runs unmodified.
+
+[![Watch the demo: one row, two balances. Fork PostgreSQL, keep the cache, and change the data.](demo/cover.png)](demo/WarmBranch.mp4)
+
+[Watch the 89-second demo](demo/WarmBranch.mp4) · [English captions](demo/WarmBranch.en.srt) · [Verify offline](#verify-the-results-offline) · [Run it yourself](#how-to-run) · [Correctness limits](CORRECTNESS.md)
+
+**One row, two balances.** In the demo we change the same account to `777` on `main` and `-333` on `exp-1`. A second read on `main` still returns `777`. We hibernate the branch, then connect with `psql`. The connection wakes it. The row still reads `-333`, and the branch reports **28,717 cached pages** for the table and its primary key.
+
+The opening replays a recorded session with shorter waits. At **0:53**, the video switches to a separate query benchmark. At **1:11**, it switches to a smaller workload to compare 32 running branches with 32 independently initialized databases.
 
 ## The first query, then the same query again
 
-A fork of a running PostgreSQL 17 server kept the postmaster start time and **28,717 cached pages**. The control booted a new postmaster from copies of the same disks. Both ran the same deterministic 5,000-key lookup twice.
+One SQL statement looks up 5,000 deterministic keys. We ran it twice on each fresh fork and each fresh disk copy. Both started from the same snapshot. Across [30 pairs](benchmarks/paired.json), the fork won every first query. **The disk copy won every repeat.**
+
+| PostgreSQL execution time | Fork median | Disk median | Fork p95 | Disk p95 |
+| --- | ---: | ---: | ---: | ---: |
+| First query | **486.3 ms** | 2,082.2 ms | 506.0 ms | 2,152.6 ms |
+| Same keys again | 36.8 ms | **24.7 ms** | 43.5 ms | 30.8 ms |
+
+The median first-query speedup was **4.34×**. We divided disk time by fork time **within each pair**, then took the median of those 30 ratios. The 15 fork-first pairs gave 4.25× and the 15 disk-first pairs gave 4.34×. The times exclude VM boot, branch creation and client startup.
+
+The fork started with 28,717 target pages in PostgreSQL shared buffers, the disk copy with zero. The first query recorded 0 versus 8,776 PostgreSQL shared reads. Both repeats recorded zero. Those counters measure blocks brought into shared buffers, not physical device I/O. They do not explain the entire timing difference.
+
+This was one PostgreSQL 17.12 setup, one source and one snapshot, with `pgbench` scale 15 and `shared_buffers=512MB`. The test measures the first read on a new branch, not sustained application performance.
+
+## How much RAM did 32 more databases add?
+
+We kept **one source plus 32 additional guests** running on one worker. We created guests one at a time and sampled memory while they coexisted. We removed the group before starting the other one, then repeated the experiment in reverse order.
+
+| First group tested | 32 forks | 32 independent databases | Lower increase with forks |
+| --- | ---: | ---: | ---: |
+| [Independent](benchmarks/density32/independent-first.json) | 976.73 MiB | 13,674.35 MiB | **92.86%** |
+| [Forks](benchmarks/density32/fork-first.json) | 976.95 MiB | 12,873.10 MiB | **92.41%** |
+
+Each number is the increase in whole-worker memory use above that group's source-only baseline. We took the median of three Linux `MemTotal − MemAvailable` readings at each checkpoint and subtracted the baseline median. This includes OS and sampling activity. It does not count physically shared pages, measure throughput under concurrent writes or predict a bill.
+
+This test used a 4-vCPU, 32 GiB worker, `pgbench` scale 4 and 384 MiB per guest. An earlier attempt on a smaller worker did not complete. Both orders above started from scratch. [All checkpoints, sampling method and limits](benchmarks/density32/README.md) · [Placement traces: independent first](benchmarks/density32/independent-trace.json) / [forks first](benchmarks/density32/fork-trace.json)
+
+## Verify the results offline
+
+From the repository root, with Python 3.10 or newer, no cluster or third-party packages:
+
+```sh
+python3 benchmarks/verify.py
+python3 benchmarks/density32/verify.py
+```
+
+The first command recomputes the query results and checks the recorded transaction and recovery outcomes. The second verifies the memory report hashes, sample counters, both orders and placement traces. They check the exported evidence, not the original machines. See [EXPERIMENTS.md](EXPERIMENTS.md) to run new trials.
+
+### What happens to an open transaction?
+
+We took a snapshot during an uncommitted transfer. The parent committed balances of `70 / 130`. The child saw `100 / 100` after rollback, wrote `120 / 80`, and kept those values through hibernation and wake. We also stopped the coordinator after creating a Point, allocating disks and creating a machine in separate fault tests. A second `reconcile` found no pending operations at each boundary.
+
+[Single-worker report](benchmarks/single-worker.json) · [Two-worker report](benchmarks/two-workers.json) · [Placement samples](benchmarks/placement.jsonl) · [Test harness](tests/live_consistency.py)
+
+The two-worker result is a correctness check, not a speed comparison. It followed a failed attempt and a storage-pool resize. The recorded replay used `a8157ec`, the paired series `6aebeee`, the transaction tests `b50b08b` and the 32-guest experiment `7702a0b`.
+
+### Earlier single-worker measurements
+
+These individual runs measured the fork first. They are separate from the 30 pairs above.
 
 | Single-worker run | First query: warm / disk | Repeat: warm / disk | First-query shared reads: warm / disk |
 | --- | ---: | ---: | ---: |
 | [Recorded demo](benchmarks/a8157ec-pg17-scale15.json) | **496.567** / 2,124.591 ms | 42.341 / **21.546** ms | 0 / 8,776 |
 | [Earlier run](benchmarks/live-pg17-scale15.json) | **470.267** / 1,920.419 ms | 32.678 / **27.949** ms | 0 / 8,776 |
 
-These are PostgreSQL execution times, not VM boot or end-to-end client latency. The disk control won both repeats. A PostgreSQL shared read counts a block brought into shared buffers; it does not establish physical device I/O. Both runs measured warm first. They are individual observations, not a distribution.
+[Original recording](https://raw.githubusercontent.com/itsolaph/warmbranch/ee5f3de93f30f3f01b53b896363983cb6fc5401e/WarmBranch-Virtax-Demo.mp4) · [Demo sources and credits](demo/CREDITS.md)
 
-[Watch the recorded run](https://raw.githubusercontent.com/itsolaph/warmbranch/ee5f3de93f30f3f01b53b896363983cb6fc5401e/WarmBranch-Virtax-Demo.mp4) · [Original measurement](https://github.com/itsolaph/warmbranch/blob/ee5f3de93f30f3f01b53b896363983cb6fc5401e/benchmarks/a8157ec-pg17-scale15.json) · [Correctness limits](CORRECTNESS.md)
+## How the fork works
 
-**Hackathon work.** We built the guest and host services, coordinator, journal, proxy and benchmark for the Virtax Holiday Hackathon. PostgreSQL and Virtax are upstream software; see [NOTICE](NOTICE) for the protocol definitions. The video records coordinator `a8157ec`. The [experimental commands](EXPERIMENTS.md) in this checkout are newer and have no live results in the table.
+1. **Prepare.** The proxy stops admitting clients. The guest drains connections and runs `CHECKPOINT` before Virtax starts its five-second capture hook. A Virtax `Point` captures memory and disks together.
+2. **Check the child.** A fork inherits the parent's RAM, including cached identity. The guest asks the worker's `Hosted.WhoIs` through `warmbranch-host` for its actual machine identity. It clears inherited external backends, checks the postmaster start time and tests a write inside a transaction that rolls back.
+3. **Connect.** `warmbranch serve` gives each database a local TCP port over `Inside/Tunnel`. The first connection to a hibernated branch triggers a wake and waits for readiness. The proxy does not parse SQL.
+4. **Recover.** The coordinator records intent and allocated resource IDs in a SQLite WAL journal. After an interruption, `reconcile` uses that journal to resume cleanup. Check for pending work before assuming the worker is clean.
 
-## What it does
+We built the coordinator, services, proxy, journal and benchmark for the Virtax Holiday Hackathon. Virtax provides the VM capture and fork primitives. The guest runs stock `postgres:17-alpine` with external egress disabled.
 
-A disk copy gives a new PostgreSQL process the data, but not the original process's shared buffers. A first query can spend much of its time rebuilding that working set.
-
-WarmBranch uses Virtax's live memory+disk `Point` capture and fork primitives together with a native Virtax `guest_service`, a worker-local `host_service`, and an `Inside/Tunnel` TCP proxy to fork a running PostgreSQL VM while keeping both its storage state **and** its live `shared_buffers` working set intact:
-
-- **Unmodified PostgreSQL.** Runs the stock `postgres:17-alpine` OCI image with `--egress eth0=none`. No patched Postgres binary, no custom storage engine, no proxy SQL parser.
-- **Coordinated capture outside the hook budget.** Virtax caps `before-capture` guest hooks at 5 seconds. WarmBranch runs client drain and `CHECKPOINT` via `warmbranch-guest` RPC (`PrepareCapture`) *before* calling `Machine/Capture`, keeping `HOOK_BEFORE_CAPTURE` sub-second.
-- **Verified post-fork identity & readiness.** Because a forked VM inherits parent guest RAM verbatim, the guest cannot trust cached identity variables. Before publishing a branch, `warmbranch-guest` calls `warmbranch-host` (`169.254.169.253:8080/v1/whoami`), which asks the worker's `Hosted.WhoIs` UDS for the caller's real `Placed.id`, terminates any inherited external client backends, verifies `pg_postmaster_start_time()` matches the source (no crash-recovery restart), and runs a rollback write probe.
-- **Per-branch TCP routing + automatic wake-on-SQL.** `warmbranch serve` exposes each source and branch on a dedicated local TCP port bridged into the isolated VM over `virtax.control.inside.Inside/Tunnel`. If a branch is hibernated (`PHASE_HIBERNATED`), the first incoming `psql` TCP connection triggers a single-flight `Machine/Wake`, waits for `warmbranch-guest` readiness, and forwards the SQL session without dropping the client.
-- **Crash-safe WAL coordinator.** Every multi-step operation (`init-source`, `snapshot`, `branch`) logs allocated Virtax IDs into a local SQLite WAL intent journal (`synchronous=FULL`). If the coordinator is killed mid-operation (`kill -9`), `warmbranch reconcile` reaps orphaned machines, points, disks, and networks and restores source admission state.
-
-## What is new
-
-Standard Postgres branching systems split at the storage boundary. WarmBranch splits at the **VM execution boundary** using Virtax's full platform surface in one Pure-Rust workspace (zero external `protoc` via `protox`):
+<details>
+<summary>Architecture and component map</summary>
 
 ```text
-  psql / app clients (127.0.0.1:15432, :15433, ...)
+  psql / app clients (local ports 15432, 15433, ...)
          │
          ▼
   ┌──────────────────────────────────────────────────────────┐
@@ -51,8 +98,8 @@ Standard Postgres branching systems split at the storage boundary. WarmBranch sp
   │                                                          │
   │  ┌──────────────────────┐    ┌────────────────────────┐  │
   │  │ warmbranch-host      │◄───│ Worker Hosted UDS      │  │
-  │  │ 169.254.169.253:8080 │    │ Hosted.WhoIs / Call    │  │
-  │  │ admin 127.0.0.1:18080│    └────────────────────────┘  │
+  │  │ link-local :8080     │    │ Hosted.WhoIs / Call    │  │
+  │  │ local admin :18080   │    └────────────────────────┘  │
   │  └──────────▲───────────┘                                │
   │             │ /v1/whoami (egress=none safe)              │
   │  ┌──────────┴───────────────────┐   ┌─────────────────┐  │
@@ -65,51 +112,31 @@ Standard Postgres branching systems split at the storage boundary. WarmBranch sp
   └──────────────────────────────────────────────────────────┘
 ```
 
-### Earlier single-worker run: additional measurements
-
-Running `warmbranch bench --source main --scale 15` on a live single-node Virtax 0.1.18 cluster (`4 vCPU / 15 GiB RAM` nested-KVM Ubuntu 26.04 host, kernel `7.0.0-1021-gcp`, `virtax_host.ko` ABI 2, unmodified `postgres:17-alpine`, `2 vCPU / 1536 MiB RAM`, `shared_buffers=512MB`, `pgbench -i -s 15` = `1.5M` rows / `232.0 MiB`, `pg_prewarm` of `pgbench_accounts` + primary key = `28,717` 8 KiB pages / `224.4 MiB`):
-
-| Metric | WarmBranch (`FromPoint`) | Cold Disk Branch (`FromOci`) |
-| --- | ---: | ---: |
-| Branch create -> SQL ready | **1,069 ms** *(incl. `VerifyBranch`)* | 2,665 ms |
-| `pg_postmaster_start_time()` preserved | **true** (zero restart) | false |
-| `pg_buffercache` pages before 1st query | **28,717** (`224.4 MiB`) | 0 |
-| Q1: 5,000 deterministic indexed lookups (`EXPLAIN ANALYZE, BUFFERS`) | **470.3 ms** | 1,920.4 ms (**4.08x slower**) |
-| Q1: PostgreSQL `shared read` blocks | **0** (`shared hit = 20,003`) | 8,776 (`shared hit = 11,227`) |
-| Q2: 5,000 deterministic indexed lookups (repeat) | 32.7 ms | **27.9 ms** |
-| Immediate `pgbench -S` (4 clients, 2,000 tx) | **10,003 TPS** | 5,605 TPS (**1.78x**) |
-| Hibernate / Wake (`PHASE_HIBERNATED` -> SQL) | **445 ms / 694 ms** | n/a |
-| Post-wake Q1 5,000 lookups | **493.2 ms** (`shared read = 0`, `28,717` bufs) | n/a |
-
-Full raw JSON output is checked into [benchmarks/live-pg17-scale15.json](benchmarks/live-pg17-scale15.json).
-
-The older timing for create-to-SQL included branch verification on the warm side. New trials time both sides from disk-copy dispatch to the same SQL probe and record subsequent warm verification and publication separately. Do not pool these measurements.
-
-A zero shared-read count does not explain the entire difference between Q1 and Q2. Guest memory first-touch costs are one possible contributor. We did not instrument EPT faults. Sequential scans may also use a small buffer ring rather than the whole cache, so this experiment focuses on indexed reads.
-
-## Repository layout
+### Repository layout
 
 - `proto/virtax/` — Vendored Apache-2.0 Virtax v0.1.17/v0.1.18 `.proto` files (see [NOTICE](NOTICE)).
 - `proto/warmbranch/v1/agent.proto` — WarmBranch guest agent gRPC contract (`Inspect`, `PrepareCapture`, `VerifyBranch`).
 - `crates/warmbranch-proto` — Pure-Rust protobuf/gRPC codegen using `protox` + `tonic-prost-build` (no system `protoc`).
-- `crates/warmbranch-host` — Virtax `host_service` binary (`169.254.169.253:8080` data plane for `Hosted.WhoIs`, `127.0.0.1:18080` bearer-authenticated admin plane for `Hosted.Call`). Refuses to bind `169.254.169.254` to avoid hijacking cloud IMDS routing on `virtax-net0`.
+- `crates/warmbranch-host` — Virtax `host_service` binary (link-local data plane for `Hosted.WhoIs`, loopback admin plane for `Hosted.Call`). It refuses to bind the cloud metadata address.
 - `crates/warmbranch-guest` — Virtax `guest_service` binary running inside each unmodified PostgreSQL VM over `/run/virtax/services/warmbranch-guest.sock`, handling `Configure`, `before-capture` / `after-start-from-point` / `after-wake` hooks, and `warmbranch.v1.Agent`.
 - `crates/warmbranch` — Coordinator CLI, SQLite WAL intent journal, Virtax Control gRPC client, `Inside/Tunnel` wake-on-SQL TCP proxy, `reconcile` crash recovery, and automated `bench` runner.
 - `deploy/` — `Dockerfile.musl`, `build-images.sh`, and `cluster.example.toml`.
 - `CORRECTNESS.md` — State machines, failure modes, crash-recovery guarantees, and explicit non-goals.
 
+</details>
+
 ## How to run
 
 ### Prerequisites
 
-- A running Virtax cluster (`0.1.17` / `0.1.18+`) with `VIRTAX_API` and `VIRTAX_API_KEY` set, and an OCI registry reachable by the worker (`Reach::Operator`, e.g., a worker-local registry on `127.0.0.1:5000`).
-- Rust 1.88+ (for tests/local builds) and Docker (to build static `x86_64-unknown-linux-musl` binaries).
+- A running Virtax cluster (`0.1.17` / `0.1.18+`) with `VIRTAX_API` and `VIRTAX_API_KEY` set, and an OCI registry reachable by the worker (`Reach::Operator`, e.g., a worker-local registry on loopback port 5000).
+- Rust 1.88+ (for tests/local builds) and Docker (to build static `x86_64-unknown-linux-musl` binaries). The walkthrough also uses `crane`, `virtax-install` and `psql`.
 
 ### 1. Run tests and lint
 
 ```bash
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --locked
+cargo clippy --locked --workspace --all-targets -- -D warnings
 ```
 
 ### 2. Build static musl service images and CLI
@@ -123,62 +150,69 @@ This produces static `x86_64-unknown-linux-musl` binaries in `target/dist/`:
 - `warmbranch-guest.tar` (push with entrypoint `/bin/warmbranch-guest`)
 - `warmbranch` (coordinator CLI)
 
-Example push with `crane` against a local worker registry on `127.0.0.1:5000`:
+Example push with `crane` against a local worker registry on loopback port 5000:
 
 ```bash
-crane append --insecure -f target/dist/warmbranch-host.tar -t 127.0.0.1:5000/warmbranch/host:v1-raw
-crane mutate --insecure 127.0.0.1:5000/warmbranch/host:v1-raw \
-  --entrypoint /bin/warmbranch-host -t 127.0.0.1:5000/warmbranch/host:v1
+: "${REGISTRY:?Set REGISTRY to your worker-local registry host and port}"
+crane append --insecure -f target/dist/warmbranch-host.tar -t "${REGISTRY}/warmbranch/host:v1-raw"
+crane mutate --insecure "${REGISTRY}/warmbranch/host:v1-raw" \
+  --entrypoint /bin/warmbranch-host -t "${REGISTRY}/warmbranch/host:v1"
 
-crane append --insecure -f target/dist/warmbranch-guest.tar -t 127.0.0.1:5000/warmbranch/guest:v1-raw
-crane mutate --insecure 127.0.0.1:5000/warmbranch/guest:v1-raw \
-  --entrypoint /bin/warmbranch-guest -t 127.0.0.1:5000/warmbranch/guest:v1
+crane append --insecure -f target/dist/warmbranch-guest.tar -t "${REGISTRY}/warmbranch/guest:v1-raw"
+crane mutate --insecure "${REGISTRY}/warmbranch/guest:v1-raw" \
+  --entrypoint /bin/warmbranch-guest -t "${REGISTRY}/warmbranch/guest:v1"
 ```
 
 ### 3. Configure Virtax `host_services` and `guest_services`
 
-Add the stanzas from [deploy/cluster.example.toml](deploy/cluster.example.toml) to your `cluster.toml` (keeping `at = "169.254.169.253"` so cloud IMDS at `169.254.169.254` is untouched) and converge:
+Add the stanzas from [deploy/cluster.example.toml](deploy/cluster.example.toml) to your `cluster.toml`. Match the image references to the registry above and keep the example link-local `at` address distinct from the cloud metadata address. Preview the changes before applying them:
 
 ```bash
 virtax-install up cluster.toml --dry-run
 virtax-install up cluster.toml
 ```
 
-### 4. Branch, query, hibernate, auto-wake, and benchmark
+### 4. Branch, write and wake
+
+Use an isolated, disposable deployment with the demo defaults. Set `VIRTAX_API` and `VIRTAX_API_KEY` privately first. Set `PGPASSWORD` to the disposable `init-source` default shown by `warmbranch init-source --help`. Do not reuse a real database password or share the journal. Run from the repository root with free local ports.
 
 ```bash
-export VIRTAX_API="127.0.0.1"
-export VIRTAX_API_KEY="<your-operator-api-key>"
-
-# 1. Boot unmodified postgres:17-alpine, seed 1.5M rows, prewarm shared_buffers
-warmbranch init-source main --seed-pgbench-scale 15 --prewarm
-warmbranch inspect main
-
-# 2. Capture a coordinated Point and fork a warm branch
+umask 077
+export PATH="$PWD/target/dist:$PATH"
+lab=$(mktemp -d) || exit 1
+export WARMBRANCH_DB="$lab/state.db"
+warmbranch init-source main --port 15432 --seed-pgbench-scale 15 --prewarm
 warmbranch snapshot main --name snap-1
 warmbranch branch snap-1 --as exp-1 --port 15433
+warmbranch lineage --once
+warmbranch serve &
+proxy_pid=$!
+```
 
-# 3. Start the per-branch Inside/Tunnel proxy (in another terminal or background)
-warmbranch serve --bind 127.0.0.1 --control-addr 127.0.0.1:15400 &
+Once both listeners are ready, use the same shell. The first connection after hibernation should be the query itself, not a readiness probe.
 
-# 4. Run divergent SQL against main (:15432) and exp-1 (:15433)
-PGPASSWORD=warmbranch psql -h 127.0.0.1 -p 15432 -U postgres -d bench \
-  -c "UPDATE pgbench_accounts SET abalance = 777 WHERE aid = 1;"
-PGPASSWORD=warmbranch psql -h 127.0.0.1 -p 15433 -U postgres -d bench \
-  -c "UPDATE pgbench_accounts SET abalance = -333 WHERE aid = 1;"
-
-# 5. Hibernate exp-1, then connect directly with psql -> automatic wake-on-SQL!
+```bash
+account() {
+  psql -X -v ON_ERROR_STOP=1 -h localhost -p "$1" -U postgres -d bench -c "$2"
+}
+account 15432 'UPDATE pgbench_accounts SET abalance = 777 WHERE aid = 1 RETURNING abalance;'
+account 15433 'UPDATE pgbench_accounts SET abalance = -333 WHERE aid = 1 RETURNING abalance;'
+account 15432 'SELECT abalance FROM pgbench_accounts WHERE aid = 1;'
 warmbranch hibernate exp-1
-PGPASSWORD=warmbranch psql -h 127.0.0.1 -p 15433 -U postgres -d bench \
-  -c "SELECT abalance, pg_postmaster_start_time() FROM pgbench_accounts WHERE aid = 1;"
+account 15433 'SELECT abalance, pg_postmaster_start_time() FROM pgbench_accounts WHERE aid = 1;'
+```
 
-# 6. Reproduce the WarmBranch vs Cold Disk Branch benchmark
-warmbranch bench --source main --scale 15 --out bench.json
+Stop the proxy and clean up **only this disposable journal**. `destroy-all` targets every resource it tracks. Never run cleanup while another operation is active.
 
-# 7. Crash recovery check & full cleanup
+```bash
+kill -TERM "$proxy_pid"
+wait "$proxy_pid" || true
 warmbranch reconcile
 warmbranch destroy-all
+warmbranch lineage --once
 ```
+
+For the query series and density tests, start from fresh journals as described in [the lab guide](EXPERIMENTS.md).
 
 ## License & third-party notices
 

@@ -1,0 +1,731 @@
+{
+  "branches": 32,
+  "complete": true,
+  "guest_bytes": 402653184,
+  "metric": "worker MemTotal minus MemAvailable, not a CoW page counter",
+  "samples": [
+    {
+      "arm": "independent",
+      "baseline": {
+        "linux_samples": [
+          {
+            "available_bytes": 31293370368,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 31310434304,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 31332569088,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          }
+        ],
+        "median_bytes": 2336944128,
+        "memory_given": 402653184,
+        "memory_in_use_samples": [
+          2354008064,
+          2336944128,
+          2314809344
+        ],
+        "memory_put_away": 0
+      },
+      "delta_bytes": 528707584,
+      "min_buffers_at_creation": 7662,
+      "n": 1,
+      "plateau": {
+        "linux_samples": [
+          {
+            "available_bytes": 30763913216,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 30781726720,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 30802173952,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          }
+        ],
+        "median_bytes": 2865651712,
+        "memory_given": 805306368,
+        "memory_in_use_samples": [
+          2883465216,
+          2865651712,
+          2845204480
+        ],
+        "memory_put_away": 0
+      }
+    },
+    {
+      "arm": "independent",
+      "baseline": {
+        "linux_samples": [
+          {
+            "available_bytes": 31293370368,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 31310434304,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 31332569088,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          }
+        ],
+        "median_bytes": 2336944128,
+        "memory_given": 402653184,
+        "memory_in_use_samples": [
+          2354008064,
+          2336944128,
+          2314809344
+        ],
+        "memory_put_away": 0
+      },
+      "delta_bytes": 1064198144,
+      "min_buffers_at_creation": 7662,
+      "n": 2,
+      "plateau": {
+        "linux_samples": [
+          {
+            "available_bytes": 30193840128,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 30246236160,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 30271533056,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          }
+        ],
+        "median_bytes": 3401142272,
+        "memory_given": 1207959552,
+        "memory_in_use_samples": [
+          3453538304,
+          3401142272,
+          3375845376
+        ],
+        "memory_put_away": 0
+      }
+    },
+    {
+      "arm": "independent",
+      "baseline": {
+        "linux_samples": [
+          {
+            "available_bytes": 31293370368,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 31310434304,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 31332569088,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          }
+        ],
+        "median_bytes": 2336944128,
+        "memory_given": 402653184,
+        "memory_in_use_samples": [
+          2354008064,
+          2336944128,
+          2314809344
+        ],
+        "memory_put_away": 0
+      },
+      "delta_bytes": 1953828864,
+      "min_buffers_at_creation": 7662,
+      "n": 4,
+      "plateau": {
+        "linux_samples": [
+          {
+            "available_bytes": 29351055360,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 29356605440,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 29377822720,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          }
+        ],
+        "median_bytes": 4290772992,
+        "memory_given": 2013265920,
+        "memory_in_use_samples": [
+          4296323072,
+          4290772992,
+          4269555712
+        ],
+        "memory_put_away": 0
+      }
+    },
+    {
+      "arm": "independent",
+      "baseline": {
+        "linux_samples": [
+          {
+            "available_bytes": 31293370368,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 31310434304,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 31332569088,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          }
+        ],
+        "median_bytes": 2336944128,
+        "memory_given": 402653184,
+        "memory_in_use_samples": [
+          2354008064,
+          2336944128,
+          2314809344
+        ],
+        "memory_put_away": 0
+      },
+      "delta_bytes": 3797807104,
+      "min_buffers_at_creation": 7662,
+      "n": 8,
+      "plateau": {
+        "linux_samples": [
+          {
+            "available_bytes": 27446829056,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 27512627200,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 27535876096,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          }
+        ],
+        "median_bytes": 6134751232,
+        "memory_given": 3623878656,
+        "memory_in_use_samples": [
+          6200549376,
+          6134751232,
+          6111502336
+        ],
+        "memory_put_away": 0
+      }
+    },
+    {
+      "arm": "independent",
+      "baseline": {
+        "linux_samples": [
+          {
+            "available_bytes": 31293370368,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 31310434304,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 31332569088,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          }
+        ],
+        "median_bytes": 2336944128,
+        "memory_given": 402653184,
+        "memory_in_use_samples": [
+          2354008064,
+          2336944128,
+          2314809344
+        ],
+        "memory_put_away": 0
+      },
+      "delta_bytes": 7417700352,
+      "min_buffers_at_creation": 7662,
+      "n": 16,
+      "plateau": {
+        "linux_samples": [
+          {
+            "available_bytes": 23863214080,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 23892733952,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 23917191168,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          }
+        ],
+        "median_bytes": 9754644480,
+        "memory_given": 6845104128,
+        "memory_in_use_samples": [
+          9784164352,
+          9754644480,
+          9730187264
+        ],
+        "memory_put_away": 0
+      }
+    },
+    {
+      "arm": "independent",
+      "baseline": {
+        "linux_samples": [
+          {
+            "available_bytes": 31293370368,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 31310434304,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 31332569088,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          }
+        ],
+        "median_bytes": 2336944128,
+        "memory_given": 402653184,
+        "memory_in_use_samples": [
+          2354008064,
+          2336944128,
+          2314809344
+        ],
+        "memory_put_away": 0
+      },
+      "delta_bytes": 14338596864,
+      "min_buffers_at_creation": 7662,
+      "n": 32,
+      "plateau": {
+        "linux_samples": [
+          {
+            "available_bytes": 16971837440,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 16971280384,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 16975630336,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          }
+        ],
+        "median_bytes": 16675540992,
+        "memory_given": 13287555072,
+        "memory_in_use_samples": [
+          16675540992,
+          16676098048,
+          16671748096
+        ],
+        "memory_put_away": 0
+      }
+    },
+    {
+      "arm": "fork",
+      "baseline": {
+        "linux_samples": [
+          {
+            "available_bytes": 30273683456,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 30275031040,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 30272188416,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          }
+        ],
+        "median_bytes": 3373694976,
+        "memory_given": 402653184,
+        "memory_in_use_samples": [
+          3373694976,
+          3372347392,
+          3375190016
+        ],
+        "memory_put_away": 0
+      },
+      "delta_bytes": 30040064,
+      "min_buffers_at_creation": 7662,
+      "n": 1,
+      "plateau": {
+        "linux_samples": [
+          {
+            "available_bytes": 30242316288,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 30243643392,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 30246273024,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          }
+        ],
+        "median_bytes": 3403735040,
+        "memory_given": 805306368,
+        "memory_in_use_samples": [
+          3405062144,
+          3403735040,
+          3401105408
+        ],
+        "memory_put_away": 0
+      }
+    },
+    {
+      "arm": "fork",
+      "baseline": {
+        "linux_samples": [
+          {
+            "available_bytes": 30273683456,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 30275031040,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 30272188416,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          }
+        ],
+        "median_bytes": 3373694976,
+        "memory_given": 402653184,
+        "memory_in_use_samples": [
+          3373694976,
+          3372347392,
+          3375190016
+        ],
+        "memory_put_away": 0
+      },
+      "delta_bytes": 51703808,
+      "min_buffers_at_creation": 7662,
+      "n": 2,
+      "plateau": {
+        "linux_samples": [
+          {
+            "available_bytes": 30221668352,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 30222794752,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 30221979648,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          }
+        ],
+        "median_bytes": 3425398784,
+        "memory_given": 1207959552,
+        "memory_in_use_samples": [
+          3425710080,
+          3424583680,
+          3425398784
+        ],
+        "memory_put_away": 0
+      }
+    },
+    {
+      "arm": "fork",
+      "baseline": {
+        "linux_samples": [
+          {
+            "available_bytes": 30273683456,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 30275031040,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 30272188416,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          }
+        ],
+        "median_bytes": 3373694976,
+        "memory_given": 402653184,
+        "memory_in_use_samples": [
+          3373694976,
+          3372347392,
+          3375190016
+        ],
+        "memory_put_away": 0
+      },
+      "delta_bytes": 110583808,
+      "min_buffers_at_creation": 7662,
+      "n": 4,
+      "plateau": {
+        "linux_samples": [
+          {
+            "available_bytes": 30163873792,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 30163099648,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 30161412096,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          }
+        ],
+        "median_bytes": 3484278784,
+        "memory_given": 2013265920,
+        "memory_in_use_samples": [
+          3483504640,
+          3484278784,
+          3485966336
+        ],
+        "memory_put_away": 0
+      }
+    },
+    {
+      "arm": "fork",
+      "baseline": {
+        "linux_samples": [
+          {
+            "available_bytes": 30273683456,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 30275031040,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 30272188416,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          }
+        ],
+        "median_bytes": 3373694976,
+        "memory_given": 402653184,
+        "memory_in_use_samples": [
+          3373694976,
+          3372347392,
+          3375190016
+        ],
+        "memory_put_away": 0
+      },
+      "delta_bytes": 237654016,
+      "min_buffers_at_creation": 7662,
+      "n": 8,
+      "plateau": {
+        "linux_samples": [
+          {
+            "available_bytes": 30039801856,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 30036029440,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 30031736832,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          }
+        ],
+        "median_bytes": 3611348992,
+        "memory_given": 3623878656,
+        "memory_in_use_samples": [
+          3607576576,
+          3611348992,
+          3615641600
+        ],
+        "memory_put_away": 0
+      }
+    },
+    {
+      "arm": "fork",
+      "baseline": {
+        "linux_samples": [
+          {
+            "available_bytes": 30273683456,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 30275031040,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 30272188416,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          }
+        ],
+        "median_bytes": 3373694976,
+        "memory_given": 402653184,
+        "memory_in_use_samples": [
+          3373694976,
+          3372347392,
+          3375190016
+        ],
+        "memory_put_away": 0
+      },
+      "delta_bytes": 515141632,
+      "min_buffers_at_creation": 7662,
+      "n": 16,
+      "plateau": {
+        "linux_samples": [
+          {
+            "available_bytes": 29756563456,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 29758541824,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 29765996544,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          }
+        ],
+        "median_bytes": 3888836608,
+        "memory_given": 6845104128,
+        "memory_in_use_samples": [
+          3890814976,
+          3888836608,
+          3881381888
+        ],
+        "memory_put_away": 0
+      }
+    },
+    {
+      "arm": "fork",
+      "baseline": {
+        "linux_samples": [
+          {
+            "available_bytes": 30273683456,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 30275031040,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 30272188416,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          }
+        ],
+        "median_bytes": 3373694976,
+        "memory_given": 402653184,
+        "memory_in_use_samples": [
+          3373694976,
+          3372347392,
+          3375190016
+        ],
+        "memory_put_away": 0
+      },
+      "delta_bytes": 1024172032,
+      "min_buffers_at_creation": 7662,
+      "n": 32,
+      "plateau": {
+        "linux_samples": [
+          {
+            "available_bytes": 29260099584,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 29249511424,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          },
+          {
+            "available_bytes": 29240393728,
+            "swap_total_bytes": 0,
+            "total_bytes": 33647378432
+          }
+        ],
+        "median_bytes": 4397867008,
+        "memory_given": 13287555072,
+        "memory_in_use_samples": [
+          4387278848,
+          4397867008,
+          4406984704
+        ],
+        "memory_put_away": 0
+      }
+    }
+  ],
+  "sampling": "linux_meminfo_over_ssh",
+  "scale": 4,
+  "source_buffers": 7662
+}

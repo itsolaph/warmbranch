@@ -1,19 +1,21 @@
 # WarmBranch lab
 
-The [two recorded runs](README.md#the-first-query-then-the-same-query-again) predate this suite. They do not establish cross-worker performance, a RAM saving, a percentile, or a crash recovery rate. The commands below define experiments, not results.
+[Results and method](README.md#the-first-query-then-the-same-query-again) distinguish the 30-pair series, the two transaction tests and the 32-guest memory experiment. The original single-worker runs predate this suite. Use a fresh directory for new output so the checked-in evidence stays intact.
 
 Use disposable clusters and private output directories. Set `WARMBRANCH_DB` to a new journal per experiment. The proxy and CLI must share it. Keep credentials, `status --json`, journal files, logs, host names and raw error reports private. Never use `reconcile` against a shared journal while another operation is active.
 
 ## Check the recorded evidence offline
 
 ```sh
+python3 benchmarks/verify.py
+python3 benchmarks/density32/verify.py
 cargo test --workspace --locked
 cargo test --locked -p warmbranch --lib --features fault-injection journal::tests::crash_boundary_keeps_durable_intent
 cargo build --release --locked -p warmbranch
 python3 tests/offline_evidence.py --binary target/release/warmbranch
 ```
 
-The Python check compares both recorded JSON files against the README and exercises the real CLI with a synthetic SQLite fixture. The Rust crash test starts a child at each journal boundary, checks its exit code and reopens the file to verify the saved intent. It does not operate on a VM.
+The `offline_evidence.py` check compares both earlier single-run JSON files against the README and exercises the real CLI with a synthetic SQLite fixture. The Rust crash test starts a child at each journal boundary, checks its exit code and reopens the file to verify the saved intent. It does not operate on a VM.
 
 ## Read the journal offline
 
@@ -63,16 +65,19 @@ The lab binary exits with code 86 immediately after writing each selected WAL st
 
 ## Memory pressure at 16 and 32 running guests
 
-Start with one empty, dedicated worker, a new journal and a private `PGPASSWORD` for the lab databases. Budget for the source plus all independent guests, operating system, Virtax and the storage pool. Stop if the worker lacks capacity. Repeat with a fresh journal and reversed order.
+Start with one empty, dedicated worker, a new journal and a private `PGPASSWORD` for the lab databases. Budget for the source plus all independent guests, operating system, Virtax and the storage pool. Stop if the worker lacks capacity. For the [recorded Linux sampling method](benchmarks/density32/README.md), pin the SSH host key, set `WORKER_ALIAS` to that trusted worker and enable explicit guest page-out telemetry first. Both runs below use separate journals.
 
 ```sh
-warmbranch density --branches 32 --out fork-first.json
-warmbranch density --branches 32 --independent-first --out independent-first.json
+export WARMBRANCH_DB="$PWD/forks.db"
+warmbranch density --branches 32 --worker-ssh "$WORKER_ALIAS" --out fork-first.json
+# Confirm teardown before changing journals.
+export WARMBRANCH_DB="$PWD/independent.db"
+warmbranch density --branches 32 --independent-first --worker-ssh "$WORKER_ALIAS" --out independent-first.json
 ```
 
 Both arms keep the same source and pinned Point alive. Each additional guest has one vCPU, 384 MiB of guest memory, a 112 MB PostgreSQL buffer pool and a scale-4 dataset. The comparison is between running forks and independently initialized, prewarmed databases. Provisioning is sequential; the guests coexist at each plateau. This is not a concurrent branch-creation throughput test.
 
-At each plateau, compare the median of three changed `memory_in_use` observations against the arm's own source-only baseline. Require the expected `memory_given`, no paged-out guest memory, matched buffers at creation and all guests running. There is no heartbeat sequence in the member response; only distinct readings are counted within a plateau, so the estimator may exclude a steady plateau. A timeout is inconclusive. Keep negative deltas. Compare both orders and disclose drift. [Virtax worker memory in use](https://docs.virtax.dev/setup/monitoring) is whole-worker pressure, not a physical CoW page count. Without measured results, do not claim a saving.
+For the alternative control-plane method, omit `--worker-ssh` from both commands. At each plateau, compare the median of three changed `memory_in_use` observations against the arm's own source-only baseline. Require the expected `memory_given`, no paged-out guest memory, matched buffers at creation and all guests running. There is no heartbeat sequence in the member response; only distinct readings are counted within a plateau, so the estimator may exclude a steady plateau. A timeout is inconclusive. Keep negative deltas. Compare both orders and disclose drift. [Virtax worker memory in use](https://docs.virtax.dev/setup/monitoring) is whole-worker pressure, not a physical CoW page count. Without measured results, do not claim a saving.
 
 If cluster telemetry stalls, do not count an unchanged heartbeat as another observation. For a separate Linux run, add `--worker-ssh <trusted-alias>` to **both** commands. Pin that worker's SSH host key before starting. Each sample runs the same read-only command over SSH, checks the worker address and total RAM, requires no OS swap and records `MemTotal - MemAvailable` plus the raw counters. This includes the SSH probe and other host activity. Both methods still require three distinct values, the expected guest allocation and explicit zero `memory_put_away` telemetry. A worker without a configured put-away file may omit that field; missing is not zero. Do not pool the two methods.
 

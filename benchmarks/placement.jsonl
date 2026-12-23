@@ -1,0 +1,4 @@
+{"guests": 1, "running": 1, "distinct_workers": 1}
+{"guests": 1, "running": 1, "distinct_workers": 1}
+{"guests": 2, "running": 1, "distinct_workers": 1}
+{"guests": 2, "running": 2, "distinct_workers": 2}

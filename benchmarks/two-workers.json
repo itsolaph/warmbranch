@@ -1,0 +1,47 @@
+{
+  "cross_worker": true,
+  "postmaster_preserved": true,
+  "identity_verified": true,
+  "initial": [
+    100,
+    100
+  ],
+  "parent_after_commit": [
+    70,
+    130
+  ],
+  "child_after_rollback": [
+    100,
+    100
+  ],
+  "child_after_wake": [
+    120,
+    80
+  ],
+  "pin_wait_ms": 5880,
+  "branch_ms": 14328,
+  "verify_phase_backends_terminated": 0,
+  "faults": [
+    {
+      "exit_after": "POINT_CREATED",
+      "machines": 0,
+      "points": 1,
+      "disks": 0,
+      "pending_after_second_reconcile": 0
+    },
+    {
+      "exit_after": "DISK_ALLOCATED",
+      "machines": 0,
+      "points": 0,
+      "disks": 2,
+      "pending_after_second_reconcile": 0
+    },
+    {
+      "exit_after": "MACHINE_CREATED",
+      "machines": 1,
+      "points": 0,
+      "disks": 2,
+      "pending_after_second_reconcile": 0
+    }
+  ]
+}

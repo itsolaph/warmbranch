@@ -1,0 +1,78 @@
+{
+  "revision": "7702a0bb21331a78827a6a9d0bc0b78f85f8602f",
+  "cli_sha256": "d890ccec15dbe6d12a1b6ef69a2e629e23c193187b404a8f6cf0ba8ed9160146",
+  "guest_count": 32,
+  "worker_memory_gib": 32,
+  "worker_vcpus": 4,
+  "journals": {
+    "independent": {
+      "committed": {
+        "branch": 32,
+        "init-source": 33,
+        "snapshot": 1
+      },
+      "remaining": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "distinct_machines_created": 65,
+      "creation_seconds": {
+        "fork": [
+          387,
+          446
+        ],
+        "independent": [
+          54,
+          358
+        ]
+      }
+    },
+    "fork": {
+      "committed": {
+        "branch": 32,
+        "init-source": 33,
+        "snapshot": 1
+      },
+      "remaining": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "distinct_machines_created": 65,
+      "creation_seconds": {
+        "fork": [
+          55,
+          113
+        ],
+        "independent": [
+          143,
+          447
+        ]
+      }
+    }
+  },
+  "files_sha256": {
+    "independent-first.json": "b6a40c4927e32fd5fef91fb851f832a1ba17d008caf48c9b47bc5c22c188bfac",
+    "verify.py": "a5f0d9063e88e8ca91baa8ac9eeca1566bbfc19882e1855e7a4b388f705898c1",
+    "density.rs": "ff4dc9b8ae64b5f2e09d6ec0f7802c37f71364940f69e55e6fb7f7f7b249faca",
+    "README.md": "d9e58cccfed4aa41f3fb0a36ebd83be99f0155c6681c28fce4f69f1cb0a11611",
+    "fork-trace.json": "163e67b1f9bc2a11a29ad94ba4f29cf9e55d3156a1265bf040e9c16bde2b67f4",
+    "fork-first.json": "7f22629b3b31bc7648634188525507c6bec1df599e4895e806edfc65ebffaa5a",
+    "independent-trace.json": "cb1be5920577434c4a50f3e922c51191e920819460c5c8e5d26e1555a43a8ba5"
+  },
+  "cleanup": {
+    "vm": "TERMINATED",
+    "original_profile": true,
+    "inventory": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "telemetry_restored": true,
+    "guard_inactive": true
+  }
+}

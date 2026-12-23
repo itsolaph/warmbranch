@@ -59,7 +59,9 @@ class WriteEvidence(unittest.TestCase):
         def probe(value):
             return f'TEST\nMemTotal: {32*1024**2} kB\nMemAvailable: {value} kB\nSwapTotal: 0 kB\n'
         values = [3*1024**2+i for i in (0, 0, 1, 2)]
-        calls = [machines, [dict(node, memoryGiven=0)]] + [machines, [node]] * 4
+        flat = dict(node, name='one', at='TEST')
+        del flat['node']
+        calls = [machines, [dict(node, memoryGiven=0)]] + [machines, [node], machines, [flat]] * 2
         with patch.object(w, 'vx', side_effect=calls), patch.object(w.time, 'sleep'), \
                 patch.object(w.sp, 'check_output', side_effect=[probe(v) for v in values]):
             self.assertEqual([r[2] for r in w.sample('alias', 'one', {'fixture'})], values[1:])

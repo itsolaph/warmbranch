@@ -133,7 +133,8 @@ def sample(alias, worker, ids):
         nodes = [x for x in vx('node') if 'memoryGiven' in x]
         require(len(nodes) == 1, 'one worker required')
         state = nodes[0]
-        member = state['node']['worker']
+        # vx 0.1.17 flattens Learner.worker into the membership record.
+        member = state['node']['worker'] if 'node' in state else state
         require(member['name'] == worker and int(state['memoryPutAway']) == 0,
                 'telemetry or page-out mismatch')
         if int(state['memoryGiven']) != len(ids)*384*MIB:

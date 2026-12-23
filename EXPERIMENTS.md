@@ -82,3 +82,29 @@ For the alternative control-plane method, omit `--worker-ssh` from both commands
 If cluster telemetry stalls, do not count an unchanged heartbeat as another observation. For a separate Linux run, add `--worker-ssh <trusted-alias>` to **both** commands. Pin that worker's SSH host key before starting. Each sample runs the same read-only command over SSH, checks the worker address and total RAM, requires no OS swap and records `MemTotal - MemAvailable` plus the raw counters. This includes the SSH probe and other host activity. Both methods still require three distinct values, the expected guest allocation and explicit zero `memory_put_away` telemetry. A worker without a configured put-away file may omit that field; missing is not zero. Do not pool the two methods.
 
 After each run, verify the journal and the actual machine, Point, disk and network inventories against the initial state. A green local test suite cannot substitute for this check.
+
+## Write pressure on 32 forks (protocol, no cloud result yet)
+
+Use a **disposable** isolated worker, a fresh private journal, an empty cluster and a running `warmbranch serve` on that journal. Supply `WARMBRANCH_DB`, `PGPASSWORD`, `PSQL` and the worker SSH alias privately. Configure worker page-out telemetry and disable OS swap. Establish the alias against the actual worker before measuring. Create a prewarmed `primary` using the same guest settings as the density run (scale 4, one vCPU, 384 MiB, 112 MB shared buffers, 1 GiB disk). Use the source password for the SQL sessions. Keep the source and its Point alive throughout.
+
+```sh
+python3 tests/write_pressure.py --binary "$WB" --worker-ssh "$WORKER" --out writes.json
+python3 tests/write_pressure.py --verify writes.json
+```
+
+Each fork updates the same account keys but writes its own integer marker. Five disjoint ranges bring cumulative coverage to 1%, 10%, 25%, 50% and 100% of the 400,000 accounts in **each** fork. A transaction stays open after its update until all 32 clients report success. The client checks the transaction ID on the same connection again before commit. This tests overlapping transactions, not 32 CPUs executing instructions in parallel. The source must remain unchanged during the barrier and after commit. A full scan checks every marker and the untouched suffix after each wave.
+
+Each trace row contains the client start offset, update acknowledgment offset, affected rows, start of the transaction recheck and commit acknowledgment offset. Offsets are monotonic nanoseconds relative to that wave. Wall time includes transport, waiting for the slowest client and checking the source. It is not engine-only execution time. Memory samples contain guest count, total KiB, available KiB, swap capacity in KiB, reported page-out bytes and a flag for changes in worker counters since the first reading. The worker exposes no heartbeat sequence number. Fresh Linux readings do not establish heartbeat freshness. Zero reported page-out at these checkpoints cannot exclude stale telemetry or paging between samples. The report uses the median of three readings per checkpoint. Compare with both the source and the connected but idle fleet. Row coverage is **not** a percentage of physical pages copied: PostgreSQL buffers, the WAL, indexes, file cache, the verification reads and other worker activity can all affect the measurement.
+
+After the experiment, check the journal, remove the disposable source and confirm empty machine, Point, disk and network inventories. A partial result or missing telemetry is not a successful run.
+
+## Paired placement timings (protocol, no cloud result yet)
+
+Use a separate two-worker cluster on shared storage. Before creating anything, confirm enough pool capacity on both workers, including reserve and per-worker allocation. Use a fresh private journal and a single prewarmed scale-15 `primary`. Start the proxy. Privately set `WB_WORKER_0` and `WB_WORKER_1` to distinct pinned SSH aliases mapped to the corresponding Virtax worker roles. Confirm both mappings before collecting resource samples.
+
+```sh
+python3 tests/cross_perf.py --binary "$WB" --pairs 6 --out placement-perf.json
+python3 tests/cross_perf.py --verify placement-perf.json
+```
+
+Each pair uses a new pinned Point and runs one arm on the source worker and the other on its peer. Alternate which runs first. Remove each child before creating the next. Check actual placement, identity, postmaster continuity, the 5,000-key index plan and isolated writes. Branch command wall time and first SQL client wall time include client overhead; PostgreSQL execution time excludes client startup. Report the two orders separately as well as together: the first arm may change Point residency or warm the worker. These timings do not isolate network transfer. Per-worker Linux memory differences are point samples, not peaks or private page counts. Reject incomplete pairs and verify that only the source remains before final teardown.

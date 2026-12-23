@@ -8,8 +8,9 @@ use tracing_subscriber::EnvFilter;
 
 use warmbranch::journal::Journal;
 use warmbranch::ops::{
-    ContextConfig, InitSourceOpts, create_branch, create_snapshot, destroy_all, hibernate_target,
-    init_source, inspect_target, reconcile, remove_named, run_benchmark, wake_target,
+    ContextConfig, InitSourceOpts, create_branch_on, create_snapshot, destroy_all,
+    hibernate_target, init_source, inspect_target, reconcile, remove_named, run_benchmark,
+    wake_target,
 };
 use warmbranch::proxy::run_proxy_server;
 use warmbranch::virtax_client::VirtaxClient;
@@ -118,6 +119,9 @@ enum Command {
         /// Name of the new branch
         #[arg(long = "as")]
         as_name: String,
+        /// Require an already pinned Point, wait for local residency, verify actual placement
+        #[arg(long)]
+        on: Option<String>,
         /// Local TCP port for `warmbranch serve` (auto-assigned if omitted)
         #[arg(long)]
         port: Option<u16>,
@@ -135,6 +139,33 @@ enum Command {
         bind: IpAddr,
         #[arg(long, default_value = "127.0.0.1:15400")]
         control_addr: SocketAddr,
+    },
+    /// Read-only, interactive source / snapshot / branch tree (works offline)
+    Lineage {
+        #[arg(long)]
+        once: bool,
+        #[arg(long)]
+        filter: Option<String>,
+    },
+    /// Run paired cold and warm trials in alternating order
+    Series {
+        #[arg(long)]
+        source: String,
+        #[arg(long, default_value_t = 15)]
+        scale: u32,
+        #[arg(long, default_value_t = 30)]
+        rounds: u32,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Compare forked and independent prewarmed databases on one dedicated worker
+    Density {
+        #[arg(long, default_value_t = 32)]
+        branches: u32,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        independent_first: bool,
     },
     /// Show tracked sources, snapshots, branches, open WAL ops, and Virtax cluster totals
     Status,
@@ -170,6 +201,9 @@ async fn main() -> Result<()> {
         .init();
 
     let cli = Cli::parse();
+    if let Command::Lineage { once, filter } = &cli.cmd {
+        return warmbranch::lineage::run(&cli.db, *once, filter.as_deref());
+    }
     let cfg = ContextConfig {
         db_path: cli.db.clone(),
         proxy_control: cli.proxy_control.clone(),
@@ -218,8 +252,14 @@ async fn main() -> Result<()> {
             } else {
                 println!("Source '{}' ready:", rep.source.name);
                 println!("  machine_id:             {}", rep.source.machine_id);
-                println!("  postmaster_start_time:  {}", rep.source.postmaster_start_time);
-                println!("  local_proxy_port:       127.0.0.1:{}", rep.source.proxy_port);
+                println!(
+                    "  postmaster_start_time:  {}",
+                    rep.source.postmaster_start_time
+                );
+                println!(
+                    "  local_proxy_port:       127.0.0.1:{}",
+                    rep.source.proxy_port
+                );
                 println!(
                     "  database_size:          {:.1} MiB",
                     rep.database_size_bytes as f64 / (1024.0 * 1024.0)
@@ -283,13 +323,20 @@ async fn main() -> Result<()> {
             pin,
             drain_ms,
         } => {
-            let rep = create_snapshot(&virtax, &cfg, &source, &name, checkpoint, pin, drain_ms).await?;
+            let rep =
+                create_snapshot(&virtax, &cfg, &source, &name, checkpoint, pin, drain_ms).await?;
             if cfg.json {
                 println!("{}", serde_json::to_string_pretty(&rep)?);
             } else {
-                println!("Snapshot '{}' captured from '{}':", rep.snapshot.name, source);
+                println!(
+                    "Snapshot '{}' captured from '{}':",
+                    rep.snapshot.name, source
+                );
                 println!("  point_id:               {}", rep.snapshot.point_id);
-                println!("  postmaster_start_time:  {}", rep.snapshot.postmaster_start_time);
+                println!(
+                    "  postmaster_start_time:  {}",
+                    rep.snapshot.postmaster_start_time
+                );
                 println!("  wal_lsn:                {}", rep.snapshot.wal_lsn);
                 println!(
                     "  resident_buffers:       {} pages ({:.1} MiB)",
@@ -305,16 +352,35 @@ async fn main() -> Result<()> {
         Command::Branch {
             from,
             as_name,
+            on,
             port,
             checkpoint,
         } => {
-            let rep = create_branch(&virtax, &cfg, &from, &as_name, port, checkpoint).await?;
+            let rep = create_branch_on(
+                &virtax,
+                &cfg,
+                &from,
+                &as_name,
+                port,
+                checkpoint,
+                on.as_deref(),
+            )
+            .await?;
             if cfg.json {
                 println!("{}", serde_json::to_string_pretty(&rep)?);
             } else {
                 println!("Branch '{}' published:", rep.branch.name);
+                if let Some(w) = &rep.branch_worker {
+                    println!(
+                        "  running on:             {w} (pin wait {} ms)",
+                        rep.pin_wait_ms
+                    );
+                }
                 println!("  attested_machine_id:    {}", rep.attested_machine_id);
-                println!("  postmaster_start_time:  {} (preserved={})", rep.branch.postmaster_start_time, rep.postmaster_preserved);
+                println!(
+                    "  postmaster_start_time:  {} (preserved={})",
+                    rep.branch.postmaster_start_time, rep.postmaster_preserved
+                );
                 println!("  writable_probe:         {}", rep.writable);
                 println!(
                     "  resident_buffers:       {} pages ({:.1} MiB warm)",
@@ -322,7 +388,10 @@ async fn main() -> Result<()> {
                     (rep.branch.resident_buffers_target * 8) as f64 / 1024.0
                 );
                 println!("  hooks_seen:             {:?}", rep.hooks_seen);
-                println!("  local_proxy_port:       127.0.0.1:{}", rep.branch.proxy_port);
+                println!(
+                    "  local_proxy_port:       127.0.0.1:{}",
+                    rep.branch.proxy_port
+                );
                 println!(
                     "  timings:                disk_copy={}ms machine_create={}ms verify={}ms total={}ms",
                     rep.disk_copy_ms, rep.machine_create_ms, rep.verify_ms, rep.total_ms
@@ -365,6 +434,18 @@ async fn main() -> Result<()> {
             });
             run_proxy_server(bind, control_addr, cli.db, virtax, stop).await?;
         }
+        Command::Lineage { .. } => unreachable!(),
+        Command::Series {
+            source,
+            scale,
+            rounds,
+            out,
+        } => warmbranch::series::run(&virtax, &cfg, &source, scale, rounds, &out).await?,
+        Command::Density {
+            branches,
+            out,
+            independent_first,
+        } => warmbranch::density::run(&virtax, &cfg, branches, &out, independent_first).await?,
         Command::Status => {
             let j = Journal::open(&cfg.db_path)?;
             let sources = j.list_sources()?;
@@ -443,18 +524,25 @@ async fn main() -> Result<()> {
             }
         }
         Command::Bench { source, scale, out } => {
-            let rep = run_benchmark(&virtax, &cfg, source.as_deref(), scale, out.as_deref()).await?;
+            let rep =
+                run_benchmark(&virtax, &cfg, source.as_deref(), scale, out.as_deref()).await?;
             if cfg.json {
                 println!("{}", serde_json::to_string_pretty(&rep)?);
             } else {
-                println!("=== WarmBranch vs Cold Disk Branch (pgbench scale={}) ===", rep.scale);
+                println!(
+                    "=== WarmBranch vs Cold Disk Branch (pgbench scale={}) ===",
+                    rep.scale
+                );
                 println!(
                     "  DB size: {:.1} MiB | Source warm buffers: {} pages ({:.1} MiB)",
                     rep.database_size_bytes as f64 / (1024.0 * 1024.0),
                     rep.source_buffers,
                     (rep.source_buffers * 8) as f64 / 1024.0
                 );
-                println!("  {:<28} {:>16} {:>16}", "Metric", "WarmBranch", "Cold Disk");
+                println!(
+                    "  {:<28} {:>16} {:>16}",
+                    "Metric", "WarmBranch", "Cold Disk"
+                );
                 println!(
                     "  {:<28} {:>14}ms {:>14}ms",
                     "Create -> SQL ready",

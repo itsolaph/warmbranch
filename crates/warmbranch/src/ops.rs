@@ -26,7 +26,7 @@ const GUEST_SERVICE_NAME: &str = "warmbranch-guest";
 const METHOD_INSPECT: &str = "/warmbranch.v1.Agent/Inspect";
 const METHOD_PREPARE: &str = "/warmbranch.v1.Agent/PrepareCapture";
 const METHOD_VERIFY: &str = "/warmbranch.v1.Agent/VerifyBranch";
-const DEFAULT_HOST_SERVICE_ENDPOINT: &str = "http://169.254.169.253:8080";
+pub(crate) const DEFAULT_HOST_SERVICE_ENDPOINT: &str = "http://169.254.169.253:8080";
 
 pub struct ContextConfig {
     pub db_path: std::path::PathBuf,
@@ -209,12 +209,7 @@ async fn call_verify_with_retry(
     let deadline = Instant::now() + limit;
     loop {
         match virtax
-            .inside_call::<_, VerifyBranchReply>(
-                machine_id,
-                GUEST_SERVICE_NAME,
-                METHOD_VERIFY,
-                req,
-            )
+            .inside_call::<_, VerifyBranchReply>(machine_id, GUEST_SERVICE_NAME, METHOD_VERIFY, req)
             .await
         {
             Ok(rep) if rep.ok => return Ok(rep),
@@ -313,10 +308,7 @@ pub async fn init_source(
     let boot_d = boot_res?;
     let data_d = data_res?;
 
-    tokio::try_join!(
-        virtax.disk_ready(&boot_d.id),
-        virtax.disk_ready(&data_d.id),
-    )?;
+    tokio::try_join!(virtax.disk_ready(&boot_d.id), virtax.disk_ready(&data_d.id),)?;
 
     let guest_cfg = serde_json::json!({
         "host_service_endpoint": opts.host_service_endpoint,
@@ -625,6 +617,12 @@ pub async fn create_snapshot(
 #[derive(Debug, Serialize)]
 pub struct BranchReport {
     pub branch: BranchRecord,
+    /// Observed placement, not the request sent to the scheduler.
+    pub source_worker: Option<String>,
+    pub branch_worker: Option<String>,
+    pub pin_wait_ms: u64,
+    pub copy_to_sql_ms: u64,
+    pub after_sql_ms: u64,
     pub implicit_snapshot_ms: u64,
     pub disk_copy_ms: u64,
     pub machine_create_ms: u64,
@@ -645,6 +643,31 @@ pub async fn create_branch(
     port: Option<u16>,
     checkpoint_if_source: bool,
 ) -> Result<BranchReport> {
+    create_branch_on(
+        virtax,
+        cfg,
+        from_name,
+        branch_name,
+        port,
+        checkpoint_if_source,
+        None,
+    )
+    .await
+}
+
+/// Placement is explicit. Pinning warms a worker but cannot choose it.
+pub async fn create_branch_on(
+    virtax: &VirtaxClient,
+    cfg: &ContextConfig,
+    from_name: &str,
+    branch_name: &str,
+    port: Option<u16>,
+    checkpoint_if_source: bool,
+    worker: Option<&str>,
+) -> Result<BranchReport> {
+    if worker.is_some_and(|w| w.is_empty() || w.trim() != w || w.chars().any(char::is_control)) {
+        bail!("invalid worker name");
+    }
     let t_total = Instant::now();
     let journal = Journal::open(&cfg.db_path)?;
     if journal.get_branch(branch_name)?.is_some() {
@@ -672,9 +695,22 @@ pub async fn create_branch(
         bail!("neither snapshot nor source named {from_name:?} exists");
     };
 
-    let src = journal
-        .get_source(&snap.source_name)?
-        .ok_or_else(|| anyhow!("source {:?} for snapshot {:?} missing", snap.source_name, snap.name))?;
+    let src = journal.get_source(&snap.source_name)?.ok_or_else(|| {
+        anyhow!(
+            "source {:?} for snapshot {:?} missing",
+            snap.source_name,
+            snap.name
+        )
+    })?;
+    let source_worker = if worker.is_some() {
+        virtax.machine_get(&src.machine_id).await?.on
+    } else {
+        None
+    };
+    let pin_wait_ms = match worker {
+        Some(target) => crate::placement::wait_local(virtax, &snap.point_id, target).await?,
+        None => 0,
+    };
     let proxy_port = match port {
         Some(p) => p,
         None => journal.next_free_port(15433)?,
@@ -684,10 +720,10 @@ pub async fn create_branch(
     let mut res = OperationResources::default();
     journal.begin_op(&op_id, "branch", branch_name, "REQUESTED")?;
 
-    let t_copy = Instant::now();
     let br_boot_name = format!("wb-br-boot-{branch_name}");
     let br_data_name = format!("wb-br-pgdata-{branch_name}");
     let br_labels = [("warmbranch", "true"), ("wb-branch", branch_name)];
+    let t_copy = Instant::now();
     let (boot_res, data_res) = tokio::join!(
         virtax.disk_copy(&snap.boot_disk_id, &br_boot_name, &br_labels),
         virtax.disk_copy(&snap.data_disk_id, &br_data_name, &br_labels),
@@ -710,7 +746,7 @@ pub async fn create_branch(
 
     let t_mch = Instant::now();
     let machine = virtax
-        .create_machine_from_point(
+        .create_machine_from_point_on(
             &format!("wb-br-{branch_name}"),
             &snap.point_id,
             &boot_copy.id,
@@ -722,16 +758,29 @@ pub async fn create_branch(
                 ("wb-branch", branch_name),
                 ("wb-source", &src.name),
             ],
+            worker,
         )
         .await?;
     res.machine_ids.push(machine.id.clone());
     journal.update_op(&op_id, "MACHINE_CREATED", &res, None)?;
 
-    virtax
-        .machine_wait_phase(&machine.id, Phase::Running, Duration::from_secs(30))
+    let running = virtax
+        .machine_wait_phase(&machine.id, Phase::Running, Duration::from_secs(60))
         .await?;
+    crate::placement::check(worker, running.on.as_deref())?;
     let machine_create_ms = u64::try_from(t_mch.elapsed().as_millis()).unwrap_or(u64::MAX);
 
+    // Same timing boundary as the disk control; do not publish until attested.
+    wait_pg_tcp_ready(
+        virtax,
+        &machine.id,
+        &src.database,
+        &src.pg_user,
+        &src.pg_password,
+        Duration::from_secs(60),
+    )
+    .await?;
+    let copy_to_sql_ms = t_copy.elapsed().as_millis() as u64;
     let t_ver = Instant::now();
     let ver = call_verify_with_retry(
         virtax,
@@ -781,6 +830,11 @@ pub async fn create_branch(
     let _ = notify_proxy(&cfg.proxy_control, "/reload", Duration::from_secs(3)).await;
 
     Ok(BranchReport {
+        source_worker,
+        branch_worker: running.on,
+        pin_wait_ms,
+        copy_to_sql_ms,
+        after_sql_ms: t_ver.elapsed().as_millis() as u64,
         branch: rec,
         implicit_snapshot_ms,
         disk_copy_ms,
@@ -813,10 +867,7 @@ pub async fn inspect_target(
     }
     if let Some(br) = journal.get_branch(name)? {
         let src = journal.get_source(&br.source_name)?;
-        let db = src
-            .as_ref()
-            .map(|s| s.database.as_str())
-            .unwrap_or("bench");
+        let db = src.as_ref().map(|s| s.database.as_str()).unwrap_or("bench");
         let rel = src
             .as_ref()
             .map(|s| s.target_relation.as_str())
@@ -885,7 +936,9 @@ pub async fn wake_target(
         (
             b.machine_id,
             true,
-            src.as_ref().map(|s| s.database.clone()).unwrap_or_else(|| "bench".into()),
+            src.as_ref()
+                .map(|s| s.database.clone())
+                .unwrap_or_else(|| "bench".into()),
             src.as_ref()
                 .map(|s| s.target_relation.clone())
                 .unwrap_or_else(|| "pgbench_accounts".into()),
@@ -901,7 +954,8 @@ pub async fn wake_target(
     let m = virtax
         .machine_wait_phase(&machine_id, Phase::Running, Duration::from_secs(30))
         .await?;
-    let rep = call_inspect_with_retry(virtax, &machine_id, &db, &rel, Duration::from_secs(15)).await?;
+    let rep =
+        call_inspect_with_retry(virtax, &machine_id, &db, &rel, Duration::from_secs(15)).await?;
     if is_branch {
         journal.set_branch_state(name, "PUBLISHED")?;
     } else {
@@ -1147,22 +1201,22 @@ pub async fn destroy_all(virtax: &VirtaxClient, cfg: &ContextConfig) -> Result<(
     let journal = Journal::open(&cfg.db_path)?;
     // 1. Branches
     for b in journal.list_branches()? {
-        let _ = virtax.stop_and_remove_machine(&b.machine_id).await;
-        let _ = virtax.disk_remove(&b.boot_disk_id).await;
-        let _ = virtax.disk_remove(&b.data_disk_id).await;
+        virtax.stop_and_remove_machine(&b.machine_id).await?;
+        virtax.disk_remove(&b.boot_disk_id).await?;
+        virtax.disk_remove(&b.data_disk_id).await?;
         journal.delete_branch(&b.name)?;
     }
     // 2. Snapshots (unpin + remove point; releases frozen disks)
     for sn in journal.list_snapshots()? {
-        let _ = virtax.point_remove(&sn.point_id).await;
+        virtax.point_remove(&sn.point_id).await?;
         journal.delete_snapshot(&sn.name)?;
     }
     // 3. Sources
     for s in journal.list_sources()? {
-        let _ = virtax.stop_and_remove_machine(&s.machine_id).await;
-        let _ = virtax.disk_remove(&s.boot_disk_id).await;
-        let _ = virtax.disk_remove(&s.data_disk_id).await;
-        let _ = virtax.remove_network(&s.network_id).await;
+        virtax.stop_and_remove_machine(&s.machine_id).await?;
+        virtax.disk_remove(&s.boot_disk_id).await?;
+        virtax.disk_remove(&s.data_disk_id).await?;
+        virtax.remove_network(&s.network_id).await?;
         journal.delete_source(&s.name)?;
     }
     // 4. Reconcile any leftover incomplete ops
@@ -1181,6 +1235,7 @@ pub struct QuerySample {
 #[derive(Debug, Serialize)]
 pub struct BenchSide {
     pub create_to_sql_ms: u64,
+    pub verify_and_publish_ms: Option<u64>,
     pub buffers_before_first_query: u64,
     pub postmaster_preserved: bool,
     pub first_lookup_5k: QuerySample,
@@ -1210,15 +1265,52 @@ fn parse_explain_json(raw: &str) -> Result<QuerySample> {
         .as_array()
         .and_then(|a| a.first())
         .ok_or_else(|| anyhow!("empty EXPLAIN JSON array"))?;
-    let execution_ms = root["Execution Time"].as_f64().unwrap_or(0.0);
+    let execution_ms = root["Execution Time"]
+        .as_f64()
+        .context("missing execution time")?;
+    if !execution_ms.is_finite() || execution_ms <= 0.0 {
+        bail!("invalid execution time");
+    }
     let plan = &root["Plan"];
-    let shared_hit = plan["Shared Hit Blocks"].as_u64().unwrap_or(0);
-    let shared_read = plan["Shared Read Blocks"].as_u64().unwrap_or(0);
+    let shared_hit = plan["Shared Hit Blocks"]
+        .as_u64()
+        .context("missing shared hits")?;
+    let shared_read = plan["Shared Read Blocks"]
+        .as_u64()
+        .context("missing shared reads")?;
     Ok(QuerySample {
         execution_ms,
         shared_hit,
         shared_read,
     })
+}
+
+fn validate_lookup_plan(raw: &str) -> Result<()> {
+    let value: serde_json::Value = serde_json::from_str(raw)?;
+    let mut nodes = vec![&value[0]["Plan"]];
+    let mut scans = 0;
+    while let Some(node) = nodes.pop() {
+        if let Some(children) = node["Plans"].as_array() {
+            nodes.extend(children);
+        }
+        if node["Relation Name"] != "pgbench_accounts" {
+            continue;
+        }
+        if node["Node Type"] != "Index Scan"
+            || node["Actual Loops"].as_f64() != Some(5000.0)
+            || node["Actual Rows"].as_f64() != Some(1.0)
+            || !node["Index Cond"]
+                .as_str()
+                .is_some_and(|s| s.contains("aid"))
+        {
+            bail!("expected 5,000 one-row account index probes");
+        }
+        scans += 1;
+    }
+    if scans != 1 {
+        bail!("expected exactly one account index scan node");
+    }
+    Ok(())
 }
 
 async fn run_5k_indexed_lookup(
@@ -1238,6 +1330,7 @@ async fn run_5k_indexed_lookup(
          );"
     );
     let raw = run_psql_inside(virtax, machine_id, database, user, password, &sql, 60).await?;
+    validate_lookup_plan(&raw)?;
     parse_explain_json(&raw)
 }
 
@@ -1291,13 +1384,16 @@ pub async fn run_benchmark(
     scale: u32,
     out_path: Option<&Path>,
 ) -> Result<BenchReport> {
+    if scale == 0 {
+        bail!("benchmark scale must be >= 1");
+    }
     let totals_before = virtax.cluster_totals().await?;
     let mut ephemeral_source = None;
     let src_name = if let Some(existing) = source_name {
         existing.to_owned()
     } else {
         let name = format!("bench-src-{}", now_ms());
-        init_source(
+        if let Err(err) = init_source(
             virtax,
             cfg,
             InitSourceOpts {
@@ -1316,15 +1412,644 @@ pub async fn run_benchmark(
                 host_service_endpoint: DEFAULT_HOST_SERVICE_ENDPOINT.to_owned(),
             },
         )
-        .await?;
+        .await
+        {
+            let cleanup_errs = cleanup_named_best_effort(virtax, cfg, &name).await;
+            if cleanup_errs.is_empty() {
+                return Err(err);
+            }
+            return Err(err.context(format!(
+                "ephemeral source cleanup also failed: {}",
+                cleanup_errs.join("; ")
+            )));
+        }
         ephemeral_source = Some(name.clone());
         name
     };
 
-    let journal = Journal::open(&cfg.db_path)?;
-    let src = journal
-        .get_source(&src_name)?
-        .ok_or_else(|| anyhow!("source {src_name:?} not found"))?;
+    let snap_name = format!("bench-snap-{}", now_ms());
+    let mut snap_started = false;
+    let mut live_arms: Option<LiveTrialArms> = None;
+    let mut cleanup_errors: Vec<String> = Vec::new();
+
+    let body_res: Result<BenchReport> = async {
+        let src = {
+            let journal = Journal::open(&cfg.db_path)?;
+            journal
+                .get_source(&src_name)?
+                .ok_or_else(|| anyhow!("source {src_name:?} not found"))?
+        };
+        let profile = inspect_and_validate_source_for_bench(virtax, &src, scale).await?;
+
+        let max_aid = u64::from(scale.max(1)) * 100_000;
+        snap_started = true;
+        let snap_rep =
+            create_snapshot(virtax, cfg, &src.name, &snap_name, true, true, 3000).await?;
+
+        let trial = match run_ordered_trial(
+            virtax,
+            cfg,
+            &OrderedTrialInput {
+                src: &src,
+                snap: &snap_rep.snapshot,
+                profile: &profile,
+                scale,
+                order: TrialOrder::WarmFirst,
+                tag: "bench",
+                keep_arms_alive: true,
+            },
+        )
+        .await
+        {
+            Ok(outcome) => outcome,
+            Err(fail) => {
+                cleanup_errors.extend(fail.cleanup_errors);
+                return Err(fail.error);
+            }
+        };
+
+        let warm_branch = trial.warm_branch;
+        let cold_disk_branch = trial.cold_disk_branch;
+        live_arms = trial.live_arms;
+        let (warm_name, warm_machine_id) = live_arms
+            .as_ref()
+            .map(|l| (l.warm_branch_name.clone(), l.warm_machine_id.clone()))
+            .ok_or_else(|| anyhow!("ordered trial did not retain warm arm handles"))?;
+
+        let totals_peak = virtax.cluster_totals().await?;
+
+        // 3. Hibernate -> Wake on WarmBranch
+        let hib = hibernate_target(virtax, cfg, &warm_name).await?;
+        let woke = wake_target(virtax, cfg, &warm_name).await?;
+        let post_wake_q1 = run_5k_indexed_lookup(
+            virtax,
+            &warm_machine_id,
+            &src.database,
+            &src.pg_user,
+            &src.pg_password,
+            max_aid,
+        )
+        .await?;
+
+        Ok(BenchReport {
+            scale,
+            database_size_bytes: profile.database_size_bytes,
+            source_buffers: profile.source_buffers,
+            warm_branch,
+            cold_disk_branch,
+            hibernate_ms: hib.duration_ms,
+            wake_to_sql_ms: woke.duration_ms,
+            post_wake_lookup_5k: post_wake_q1,
+            post_wake_buffers: woke.resident_buffers_target.unwrap_or(0),
+            cluster_ram_used_before_bytes: totals_before.memory_used,
+            cluster_ram_used_peak_bytes: totals_peak.memory_used,
+        })
+    }
+    .await;
+
+    // 4. Always run best-effort cleanup of all temporary benchmark resources without short-circuiting.
+    if let Some(live) = live_arms.take() {
+        cleanup_errors.extend(cleanup_cold_arm(virtax, cfg, &live.cold).await);
+        cleanup_errors.extend(cleanup_named_best_effort(virtax, cfg, &live.warm_branch_name).await);
+    }
+    if snap_started {
+        cleanup_errors.extend(cleanup_named_best_effort(virtax, cfg, &snap_name).await);
+    }
+    if let Some(eph) = ephemeral_source {
+        cleanup_errors.extend(cleanup_named_best_effort(virtax, cfg, &eph).await);
+    }
+
+    match body_res {
+        Err(err) => {
+            if cleanup_errors.is_empty() {
+                Err(err)
+            } else {
+                Err(err.context(format!(
+                    "cleanup also reported errors: {}",
+                    cleanup_errors.join("; ")
+                )))
+            }
+        }
+        Ok(report) => {
+            if !cleanup_errors.is_empty() {
+                let joined = cleanup_errors.join("; ");
+                warn!(errors = %joined, "benchmark cleanup failed");
+                bail!("benchmark cleanup failed: {joined}");
+            }
+            if let Some(path) = out_path {
+                let json = serde_json::to_string_pretty(&report)?;
+                std::fs::write(path, json)
+                    .with_context(|| format!("write benchmark JSON to {}", path.display()))?;
+            }
+            Ok(report)
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrialOrder {
+    WarmFirst,
+    ColdFirst,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SourceBenchProfile {
+    pub cpus: u32,
+    pub memory_bytes: u64,
+    pub shared_buffers: String,
+    pub host_service_endpoint: String,
+    pub pg_version: String,
+    pub database_size_bytes: u64,
+    pub source_buffers: u64,
+}
+
+pub(crate) struct OrderedTrialInput<'a> {
+    pub src: &'a SourceRecord,
+    pub snap: &'a SnapshotRecord,
+    pub profile: &'a SourceBenchProfile,
+    pub scale: u32,
+    pub order: TrialOrder,
+    pub tag: &'a str,
+    pub keep_arms_alive: bool,
+}
+
+pub(crate) struct OrderedTrialOutcome {
+    pub order: TrialOrder,
+    pub warm_branch: BenchSide,
+    pub cold_disk_branch: BenchSide,
+    pub live_arms: Option<LiveTrialArms>,
+    pub cleanup_errors: Vec<String>,
+}
+
+pub(crate) struct TrialFailure {
+    pub error: anyhow::Error,
+    pub cleanup_errors: Vec<String>,
+}
+
+pub(crate) struct LiveTrialArms {
+    pub warm_branch_name: String,
+    pub warm_machine_id: String,
+    pub cold: ColdArmHandle,
+}
+
+pub(crate) struct ColdArmHandle {
+    pub op_id: String,
+    pub resources: OperationResources,
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(default)]
+struct SafeGuestServiceConfig {
+    host_service_endpoint: Option<String>,
+    pg_host: Option<String>,
+    pg_port: Option<u16>,
+    pg_user: Option<String>,
+    database: Option<String>,
+    target_relation: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+struct PgBenchCompatProbe {
+    has_accounts: bool,
+    has_branches: bool,
+    has_buffercache: bool,
+    branches_count: u64,
+    accounts_count: u64,
+    indexed_aid: bool,
+    working_pages: u64,
+    min_aid: Option<i64>,
+    max_aid: Option<i64>,
+    checkpoint_timeout: String,
+    max_wal_size: String,
+    log_checkpoints: String,
+}
+
+fn parse_pg_memory_bytes(raw: &str) -> Option<u128> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let digit_end = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+    if digit_end == 0 {
+        return None;
+    }
+    let value: u128 = s[..digit_end].parse().ok()?;
+    if value == 0 {
+        return None;
+    }
+    let unit = s[digit_end..].trim().to_ascii_lowercase();
+    let mult: u128 = match unit.as_str() {
+        "" => 8192, // PostgreSQL shared_buffers bare integers are 8kB blocks.
+        "b" => 1,
+        "kb" => 1024,
+        "mb" => 1024 * 1024,
+        "gb" => 1024 * 1024 * 1024,
+        "tb" => 1024 * 1024 * 1024 * 1024,
+        _ => return None,
+    };
+    value.checked_mul(mult)
+}
+
+fn shared_buffers_equal(a: &str, b: &str) -> bool {
+    match (parse_pg_memory_bytes(a), parse_pg_memory_bytes(b)) {
+        (Some(x), Some(y)) => x == y,
+        _ => {
+            let ta = a.trim();
+            let tb = b.trim();
+            !ta.is_empty() && ta.eq_ignore_ascii_case(tb)
+        }
+    }
+}
+
+fn validate_source_vm_compatibility(
+    src: &SourceRecord,
+    placed: &warmbranch_proto::virtax::cluster::Placed,
+    src_inspect: &InspectReply,
+) -> Result<SourceBenchProfile> {
+    use warmbranch_proto::virtax::machine::{Kind, device, env_value};
+
+    if placed.phase() != Phase::Running {
+        bail!(
+            "source {:?} machine {} is not running (phase={:?})",
+            src.name,
+            src.machine_id,
+            placed.phase()
+        );
+    }
+    if src_inspect.in_recovery {
+        bail!(
+            "source {:?} PostgreSQL is in recovery and incompatible with SQL benchmark comparison",
+            src.name
+        );
+    }
+    if src.target_relation != "pgbench_accounts" {
+        bail!(
+            "source {:?} target_relation is {:?}, expected \"pgbench_accounts\" for benchmark comparison",
+            src.name,
+            src.target_relation
+        );
+    }
+    if src_inspect.shared_buffers.trim().is_empty() {
+        bail!(
+            "source {:?} did not report PostgreSQL shared_buffers",
+            src.name
+        );
+    }
+
+    let shape = placed.shape.as_ref().ok_or_else(|| {
+        anyhow!(
+            "source {:?} machine {} has no shape metadata; cannot verify VM sizing parity",
+            src.name,
+            src.machine_id
+        )
+    })?;
+    if shape.kind() != Kind::Oci {
+        bail!(
+            "source {:?} machine {} uses kind {:?}, incompatible with cold OCI disk branch",
+            src.name,
+            src.machine_id,
+            shape.kind()
+        );
+    }
+    if shape.cpus == 0 || shape.memory == 0 {
+        bail!(
+            "source {:?} machine {} reports invalid sizing (cpus={}, memory={})",
+            src.name,
+            src.machine_id,
+            shape.cpus,
+            shape.memory
+        );
+    }
+
+    for dev in &shape.devices {
+        if let Some(device::Kind::Block(blk)) = &dev.kind {
+            if blk.name == "pgdata" {
+                if blk.mount_at.as_deref() != Some("/var/lib/postgresql/data") {
+                    bail!(
+                        "source {:?} pgdata mount {:?} differs from cold branch mount \"/var/lib/postgresql/data\"",
+                        src.name,
+                        blk.mount_at
+                    );
+                }
+            } else if blk.name != "boot" && !blk.name.is_empty() {
+                bail!(
+                    "source {:?} has extra block device {:?} that cold disk branch cannot reproduce",
+                    src.name,
+                    blk.name
+                );
+            }
+        }
+    }
+
+    let inside = placed.inside.as_ref().ok_or_else(|| {
+        anyhow!(
+            "source {:?} machine {} has no inside metadata; cannot verify PostgreSQL settings parity",
+            src.name,
+            src.machine_id
+        )
+    })?;
+    let run = inside.run.as_ref().ok_or_else(|| {
+        anyhow!(
+            "source {:?} machine {} has no run command metadata; cannot verify PostgreSQL settings parity",
+            src.name,
+            src.machine_id
+        )
+    })?;
+    if !run.command.is_empty() {
+        bail!(
+            "source {:?} specifies custom entrypoint command incompatible with cold disk branch",
+            src.name
+        );
+    }
+    if run.args.first().map(String::as_str) != Some("postgres") {
+        bail!(
+            "source {:?} startup args do not begin with \"postgres\"",
+            src.name
+        );
+    }
+
+    let rest = &run.args[1..];
+    if rest.len() % 2 != 0 {
+        bail!(
+            "source {:?} has malformed postgres startup args incompatible with cold disk branch",
+            src.name
+        );
+    }
+
+    let mut arg_shared_buffers: Option<String> = None;
+    let mut seen_listen = false;
+    let mut seen_checkpoint = false;
+    let mut seen_max_wal = false;
+    let mut seen_log_checkpoints = false;
+
+    for pair in rest.as_chunks::<2>().0 {
+        if pair[0] != "-c" {
+            bail!(
+                "source {:?} has unsupported postgres flag {:?} incompatible with cold disk branch",
+                src.name,
+                pair[0]
+            );
+        }
+        let (key, val) = pair[1].split_once('=').ok_or_else(|| {
+            anyhow!(
+                "source {:?} has malformed postgres -c setting {:?}",
+                src.name,
+                pair[1]
+            )
+        })?;
+        match key {
+            "shared_buffers" => {
+                if val.trim().is_empty() {
+                    bail!("source {:?} has empty shared_buffers startup arg", src.name);
+                }
+                arg_shared_buffers = Some(val.trim().to_owned());
+            }
+            "listen_addresses" => {
+                if val != "127.0.0.1" {
+                    bail!(
+                        "source {:?} listen_addresses={val:?} differs from cold branch setting \"127.0.0.1\"",
+                        src.name
+                    );
+                }
+                seen_listen = true;
+            }
+            "checkpoint_timeout" => {
+                if val != "15min" {
+                    bail!(
+                        "source {:?} checkpoint_timeout={val:?} differs from cold branch setting \"15min\"",
+                        src.name
+                    );
+                }
+                seen_checkpoint = true;
+            }
+            "max_wal_size" => {
+                if val != "2GB" {
+                    bail!(
+                        "source {:?} max_wal_size={val:?} differs from cold branch setting \"2GB\"",
+                        src.name
+                    );
+                }
+                seen_max_wal = true;
+            }
+            "log_checkpoints" => {
+                if val != "on" {
+                    bail!(
+                        "source {:?} log_checkpoints={val:?} differs from cold branch setting \"on\"",
+                        src.name
+                    );
+                }
+                seen_log_checkpoints = true;
+            }
+            other => {
+                bail!(
+                    "source {:?} specifies custom postgres setting {other:?} that cold disk branch cannot reproduce",
+                    src.name
+                );
+            }
+        }
+    }
+
+    let shared_buffers = arg_shared_buffers.ok_or_else(|| {
+        anyhow!(
+            "source {:?} startup args missing shared_buffers setting",
+            src.name
+        )
+    })?;
+    if !seen_listen || !seen_checkpoint || !seen_max_wal || !seen_log_checkpoints {
+        bail!(
+            "source {:?} startup args do not match standard cold disk branch postgres settings",
+            src.name
+        );
+    }
+    if !shared_buffers_equal(&shared_buffers, &src_inspect.shared_buffers) {
+        bail!(
+            "source {:?} live shared_buffers ({:?}) does not match VM startup arg ({:?})",
+            src.name,
+            src_inspect.shared_buffers,
+            shared_buffers
+        );
+    }
+
+    if let Some(env) = &inside.environment {
+        if !env.env_from.is_empty() || !env.files.is_empty() {
+            bail!(
+                "source {:?} uses secret env_from/files incompatible with cold disk branch",
+                src.name
+            );
+        }
+        for (k, v) in &env.env {
+            match k.as_str() {
+                "PGDATA" => match &v.env_value {
+                    Some(env_value::EnvValue::Value(val))
+                        if val == "/var/lib/postgresql/data/pgdata" => {}
+                    _ => bail!(
+                        "source {:?} uses non-standard PGDATA incompatible with cold disk branch",
+                        src.name
+                    ),
+                },
+                "POSTGRES_DB" => match &v.env_value {
+                    Some(env_value::EnvValue::Value(val)) if val == &src.database => {}
+                    _ => bail!(
+                        "source {:?} POSTGRES_DB does not match journal database {:?}",
+                        src.name,
+                        src.database
+                    ),
+                },
+                "POSTGRES_PASSWORD" => match &v.env_value {
+                    Some(env_value::EnvValue::Value(_)) => {}
+                    _ => bail!(
+                        "source {:?} uses secret ref for POSTGRES_PASSWORD incompatible with cold disk branch",
+                        src.name
+                    ),
+                },
+                other => {
+                    bail!(
+                        "source {:?} has extra environment variable {other:?} incompatible with cold disk branch",
+                        src.name
+                    );
+                }
+            }
+        }
+    }
+
+    let guest_svc = inside
+        .services
+        .iter()
+        .find(|s| s.service == GUEST_SERVICE_NAME)
+        .ok_or_else(|| {
+            anyhow!(
+                "source {:?} machine {} does not have {GUEST_SERVICE_NAME} configured",
+                src.name,
+                src.machine_id
+            )
+        })?;
+    let parsed_guest: SafeGuestServiceConfig = match guest_svc.config.as_deref() {
+        Some(raw) if !raw.trim().is_empty() && raw.trim() != "null" => serde_json::from_str(raw)
+            .with_context(|| {
+                format!(
+                    "parse non-secret guest service settings on source {:?}",
+                    src.name
+                )
+            })?,
+        _ => SafeGuestServiceConfig::default(),
+    };
+    if let Some(ref host) = parsed_guest.pg_host
+        && host != "127.0.0.1"
+    {
+        bail!(
+            "source {:?} pg_host={host:?} incompatible with cold disk branch (expected 127.0.0.1)",
+            src.name
+        );
+    }
+    if let Some(port) = parsed_guest.pg_port
+        && port != 5432
+    {
+        bail!(
+            "source {:?} pg_port={port} incompatible with cold disk branch (expected 5432)",
+            src.name
+        );
+    }
+    if let Some(ref u) = parsed_guest.pg_user
+        && u != &src.pg_user
+    {
+        bail!(
+            "source {:?} guest pg_user ({u:?}) differs from journal pg_user ({:?})",
+            src.name,
+            src.pg_user
+        );
+    }
+    if let Some(ref db) = parsed_guest.database
+        && db != &src.database
+    {
+        bail!(
+            "source {:?} guest database ({db:?}) differs from journal database ({:?})",
+            src.name,
+            src.database
+        );
+    }
+    if let Some(ref rel) = parsed_guest.target_relation
+        && rel != &src.target_relation
+    {
+        bail!(
+            "source {:?} guest target_relation ({rel:?}) differs from journal target_relation ({:?})",
+            src.name,
+            src.target_relation
+        );
+    }
+
+    let host_service_endpoint = parsed_guest
+        .host_service_endpoint
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_HOST_SERVICE_ENDPOINT.to_owned());
+
+    Ok(SourceBenchProfile {
+        cpus: shape.cpus,
+        memory_bytes: shape.memory,
+        shared_buffers,
+        host_service_endpoint,
+        pg_version: src_inspect.pg_version.clone(),
+        database_size_bytes: src_inspect.database_size_bytes,
+        source_buffers: src_inspect.resident_buffers_target,
+    })
+}
+
+fn validate_pgbench_probe(source_name: &str, scale: u32, probe: &PgBenchCompatProbe) -> Result<()> {
+    if scale == 0 {
+        bail!("benchmark scale must be >= 1");
+    }
+    if !probe.has_accounts || !probe.has_branches {
+        bail!(
+            "source {source_name:?} is missing pgbench tables (accounts={}, branches={})",
+            probe.has_accounts,
+            probe.has_branches
+        );
+    }
+    if !probe.has_buffercache {
+        bail!("source {source_name:?} is missing pg_buffercache extension");
+    }
+    let expected_branches = u64::from(scale);
+    let expected_max_aid = i64::from(scale) * 100_000;
+    if !probe.indexed_aid
+        || probe.accounts_count != expected_branches * 100_000
+        || probe.working_pages == 0
+    {
+        bail!("expected a full pgbench_accounts dataset with a valid primary key on aid");
+    }
+    if probe.branches_count != expected_branches
+        || probe.min_aid != Some(1)
+        || probe.max_aid != Some(expected_max_aid)
+    {
+        bail!(
+            "source {source_name:?} pgbench dataset (branches={}, aid={:?}..={:?}) does not match requested scale {scale}",
+            probe.branches_count,
+            probe.min_aid,
+            probe.max_aid
+        );
+    }
+    if probe.checkpoint_timeout != "15min"
+        || !shared_buffers_equal(&probe.max_wal_size, "2GB")
+        || probe.log_checkpoints != "on"
+    {
+        bail!(
+            "source {source_name:?} live PostgreSQL settings (checkpoint_timeout={:?}, max_wal_size={:?}, log_checkpoints={:?}) differ from cold disk branch settings",
+            probe.checkpoint_timeout,
+            probe.max_wal_size,
+            probe.log_checkpoints
+        );
+    }
+    Ok(())
+}
+
+pub(crate) async fn inspect_and_validate_source_for_bench(
+    virtax: &VirtaxClient,
+    src: &SourceRecord,
+    scale: u32,
+) -> Result<SourceBenchProfile> {
+    if scale == 0 {
+        bail!("benchmark scale must be >= 1");
+    }
+    let placed = virtax.machine_get(&src.machine_id).await?;
     let src_inspect = call_inspect_with_retry(
         virtax,
         &src.machine_id,
@@ -1333,20 +2058,102 @@ pub async fn run_benchmark(
         Duration::from_secs(10),
     )
     .await?;
+    let profile = validate_source_vm_compatibility(src, &placed, &src_inspect)?;
 
-    let max_aid = u64::from(scale.max(1)) * 100_000;
-    let snap_name = format!("bench-snap-{}", now_ms());
-    let warm_name = format!("bench-warm-{}", now_ms());
-    let snap_rep = create_snapshot(virtax, cfg, &src.name, &snap_name, true, true, 3000).await?;
+    let probe_sql = "SELECT json_build_object(
+        'accounts_count', (SELECT count(*) FROM pgbench_accounts),
+        'indexed_aid', EXISTS (SELECT 1 FROM pg_index i JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=i.indkey[0] WHERE i.indrelid='pgbench_accounts'::regclass AND i.indisprimary AND i.indisvalid AND i.indnkeyatts=1 AND a.attname='aid'),
+        'working_pages', (pg_relation_size('pgbench_accounts') + (SELECT coalesce(sum(pg_relation_size(indexrelid)),0)::bigint FROM pg_index WHERE indrelid='pgbench_accounts'::regclass)) / current_setting('block_size')::bigint,
+        'has_accounts', to_regclass('pgbench_accounts') IS NOT NULL,
+        'has_branches', to_regclass('pgbench_branches') IS NOT NULL,
+        'has_buffercache', EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_buffercache'),
+        'branches_count', CASE WHEN to_regclass('pgbench_branches') IS NULL THEN 0 ELSE (SELECT count(*) FROM pgbench_branches) END,
+        'min_aid', CASE WHEN to_regclass('pgbench_accounts') IS NULL THEN NULL ELSE (SELECT min(aid) FROM pgbench_accounts) END,
+        'max_aid', CASE WHEN to_regclass('pgbench_accounts') IS NULL THEN NULL ELSE (SELECT max(aid) FROM pgbench_accounts) END,
+        'checkpoint_timeout', current_setting('checkpoint_timeout'),
+        'max_wal_size', current_setting('max_wal_size'),
+        'log_checkpoints', current_setting('log_checkpoints')
+    )::text;";
+    let raw = run_psql_inside(
+        virtax,
+        &src.machine_id,
+        &src.database,
+        &src.pg_user,
+        &src.pg_password,
+        probe_sql,
+        15,
+    )
+    .await?;
+    let probe: PgBenchCompatProbe =
+        serde_json::from_str(&raw).with_context(|| format!("parse source pgbench probe: {raw}"))?;
+    validate_pgbench_probe(&src.name, scale, &probe)?;
+    if profile.source_buffers < probe.working_pages {
+        bail!(
+            "working set is not fully resident; prewarm accounts and indexes before benchmarking"
+        );
+    }
 
-    // 1. WarmBranch (FromPoint)
-    let t_warm = Instant::now();
-    let warm_rep = create_branch(virtax, cfg, &snap_name, &warm_name, None, false).await?;
-    let warm_sql_ms = u64::try_from(t_warm.elapsed().as_millis()).unwrap_or(u64::MAX);
+    Ok(profile)
+}
+
+/// Query buffer descriptors without reading account rows or index keys.
+pub(crate) async fn check_residency(
+    v: &VirtaxClient,
+    machine: &str,
+    src: &SourceRecord,
+    warm: bool,
+) -> Result<()> {
+    let sql = "WITH objects AS (
+      SELECT 'pgbench_accounts'::regclass::oid AS id UNION ALL
+      SELECT indexrelid FROM pg_index WHERE indrelid='pgbench_accounts'::regclass AND indisvalid
+    ), pages AS (
+      SELECT id,pg_relation_filenode(id) AS file,pg_relation_size(id)/current_setting('block_size')::bigint AS blocks FROM objects
+    ), resident AS (
+      SELECT p.id,p.blocks,count(DISTINCT b.relblocknumber) AS cached FROM pages p
+      LEFT JOIN pg_buffercache b ON b.relfilenode=p.file AND b.relforknumber=0 AND b.relblocknumber < p.blocks
+        AND b.reldatabase=(SELECT oid FROM pg_database WHERE datname=current_database())
+      GROUP BY p.id,p.blocks
+    ) SELECT CASE WHEN count(*)<2 THEN 'invalid' WHEN bool_and(blocks>0 AND blocks=cached) THEN 'warm' WHEN bool_and(blocks>0 AND cached=0) THEN 'cold' ELSE 'partial' END FROM resident;";
+    let result = run_psql_inside(
+        v,
+        machine,
+        &src.database,
+        &src.pg_user,
+        &src.pg_password,
+        sql,
+        20,
+    )
+    .await?;
+    let expected = if warm { "warm" } else { "cold" };
+    if result.trim() != expected {
+        bail!("accounts heap and index residency did not match {expected} precondition");
+    }
+    Ok(())
+}
+
+async fn run_warm_arm(
+    virtax: &VirtaxClient,
+    cfg: &ContextConfig,
+    src: &SourceRecord,
+    snap: &SnapshotRecord,
+    warm_name: &str,
+    max_aid: u64,
+) -> Result<(BenchSide, String)> {
+    let warm_rep = create_branch(virtax, cfg, &snap.name, warm_name, None, false).await?;
+    let warm_sql_ms = warm_rep.copy_to_sql_ms;
+    if !warm_rep.postmaster_preserved
+        || !warm_rep.writable
+        || snap.resident_buffers_target == 0
+        || warm_rep.branch.resident_buffers_target < snap.resident_buffers_target
+    {
+        bail!("warm arm lost the captured postmaster, writable state or resident working set");
+    }
     let warm_bufs_before = warm_rep.branch.resident_buffers_target;
+    let warm_machine_id = warm_rep.branch.machine_id;
+    check_residency(virtax, &warm_machine_id, src, true).await?;
     let warm_q1 = run_5k_indexed_lookup(
         virtax,
-        &warm_rep.branch.machine_id,
+        &warm_machine_id,
         &src.database,
         &src.pg_user,
         &src.pg_password,
@@ -1355,7 +2162,7 @@ pub async fn run_benchmark(
     .await?;
     let warm_q2 = run_5k_indexed_lookup(
         virtax,
-        &warm_rep.branch.machine_id,
+        &warm_machine_id,
         &src.database,
         &src.pg_user,
         &src.pg_password,
@@ -1364,183 +2171,741 @@ pub async fn run_benchmark(
     .await?;
     let warm_tps = run_pgbench_select(
         virtax,
-        &warm_rep.branch.machine_id,
+        &warm_machine_id,
         &src.database,
         &src.pg_user,
         &src.pg_password,
     )
     .await?;
 
-    // 2. Cold Disk Branch (same frozen point disks, booted cold via FromOci, tracked in WAL)
-    let cold_op_id = new_op_id("bench-cold");
-    let mut cold_res = OperationResources::default();
-    journal.begin_op(&cold_op_id, "bench-cold", "cold-bench", "REQUESTED")?;
-
-    let t_cold = Instant::now();
-    let cold_ts = now_ms();
-    let cold_boot_name = format!("wb-bench-cold-boot-{cold_ts}");
-    let cold_data_name = format!("wb-bench-cold-data-{cold_ts}");
-    let cold_labels = [("warmbranch", "true"), ("wb-bench", "cold")];
-    let (cold_boot_res, cold_data_res) = tokio::join!(
-        virtax.disk_copy(&snap_rep.snapshot.boot_disk_id, &cold_boot_name, &cold_labels),
-        virtax.disk_copy(&snap_rep.snapshot.data_disk_id, &cold_data_name, &cold_labels),
-    );
-    if let Ok(ref d) = cold_boot_res {
-        cold_res.disk_ids.push(d.id.clone());
-    }
-    if let Ok(ref d) = cold_data_res {
-        cold_res.disk_ids.push(d.id.clone());
-    }
-    journal.update_op(&cold_op_id, "DISK_ALLOCATED", &cold_res, None)?;
-    let cold_boot = cold_boot_res?;
-    let cold_data = cold_data_res?;
-    tokio::try_join!(
-        virtax.disk_ready(&cold_boot.id),
-        virtax.disk_ready(&cold_data.id),
-    )?;
-    let cold_mch = virtax
-        .create_pg_source_machine(PgSourceSpec {
-            name: format!("wb-bench-cold-{}", now_ms()),
-            boot_disk_id: cold_boot.id.clone(),
-            data_disk_id: cold_data.id.clone(),
-            network_id: src.network_id.clone(),
-            cpus: 2,
-            memory_bytes: 1536 << 20,
-            database: src.database.clone(),
-            password: src.pg_password.clone(),
-            shared_buffers: "512MB".to_owned(),
-            guest_service_name: GUEST_SERVICE_NAME.to_owned(),
-            guest_service_config_json: serde_json::json!({
-                "host_service_endpoint": DEFAULT_HOST_SERVICE_ENDPOINT,
-                "database": src.database,
-                "target_relation": src.target_relation,
-                "pg_user": src.pg_user,
-                "pg_password": src.pg_password,
-                "branch_name": "cold-bench"
-            })
-            .to_string(),
-            labels: vec![("warmbranch".into(), "true".into()), ("wb-bench".into(), "cold".into())],
-        })
-        .await?;
-    cold_res.machine_ids.push(cold_mch.id.clone());
-    journal.update_op(&cold_op_id, "MACHINE_CREATED", &cold_res, None)?;
-    virtax
-        .machine_wait_phase(&cold_mch.id, Phase::Running, Duration::from_secs(60))
-        .await?;
-    wait_pg_tcp_ready(
-        virtax,
-        &cold_mch.id,
-        &src.database,
-        &src.pg_user,
-        &src.pg_password,
-        Duration::from_secs(60),
-    )
-    .await?;
-    let cold_sql_ms = u64::try_from(t_cold.elapsed().as_millis()).unwrap_or(u64::MAX);
-    let cold_inspect = call_inspect_with_retry(
-        virtax,
-        &cold_mch.id,
-        &src.database,
-        &src.target_relation,
-        Duration::from_secs(10),
-    )
-    .await?;
-    let cold_q1 = run_5k_indexed_lookup(
-        virtax,
-        &cold_mch.id,
-        &src.database,
-        &src.pg_user,
-        &src.pg_password,
-        max_aid,
-    )
-    .await?;
-    let cold_q2 = run_5k_indexed_lookup(
-        virtax,
-        &cold_mch.id,
-        &src.database,
-        &src.pg_user,
-        &src.pg_password,
-        max_aid,
-    )
-    .await?;
-    let cold_tps = run_pgbench_select(
-        virtax,
-        &cold_mch.id,
-        &src.database,
-        &src.pg_user,
-        &src.pg_password,
-    )
-    .await?;
-
-    let totals_peak = virtax.cluster_totals().await?;
-
-    // 3. Hibernate -> Wake on WarmBranch
-    let hib = hibernate_target(virtax, cfg, &warm_name).await?;
-    let woke = wake_target(virtax, cfg, &warm_name).await?;
-    let post_wake_q1 = run_5k_indexed_lookup(
-        virtax,
-        &warm_rep.branch.machine_id,
-        &src.database,
-        &src.pg_user,
-        &src.pg_password,
-        max_aid,
-    )
-    .await?;
-
-    // 4. Clean up all temporary benchmark resources!
-    let cold_clean_ok = virtax.stop_and_remove_machine(&cold_mch.id).await.is_ok()
-        && virtax.disk_remove(&cold_boot.id).await.is_ok()
-        && virtax.disk_remove(&cold_data.id).await.is_ok();
-    if cold_clean_ok {
-        let _ = journal.update_op(&cold_op_id, "COMMITTED", &cold_res, None);
-    }
-    let _ = remove_named(virtax, cfg, &warm_name).await;
-    let _ = remove_named(virtax, cfg, &snap_name).await;
-    if let Some(eph) = ephemeral_source {
-        let _ = remove_named(virtax, cfg, &eph).await;
-    }
-
-    let report = BenchReport {
-        scale,
-        database_size_bytes: src_inspect.database_size_bytes,
-        source_buffers: src_inspect.resident_buffers_target,
-        warm_branch: BenchSide {
+    Ok((
+        BenchSide {
             create_to_sql_ms: warm_sql_ms,
+            verify_and_publish_ms: Some(warm_rep.after_sql_ms),
             buffers_before_first_query: warm_bufs_before,
             postmaster_preserved: warm_rep.postmaster_preserved,
             first_lookup_5k: warm_q1,
             second_lookup_5k: warm_q2,
             pgbench_select_tps: warm_tps,
         },
-        cold_disk_branch: BenchSide {
-            create_to_sql_ms: cold_sql_ms,
-            buffers_before_first_query: cold_inspect.resident_buffers_target,
-            postmaster_preserved: cold_inspect.postmaster_start_time
-                == snap_rep.snapshot.postmaster_start_time,
-            first_lookup_5k: cold_q1,
-            second_lookup_5k: cold_q2,
-            pgbench_select_tps: cold_tps,
-        },
-        hibernate_ms: hib.duration_ms,
-        wake_to_sql_ms: woke.duration_ms,
-        post_wake_lookup_5k: post_wake_q1,
-        post_wake_buffers: woke.resident_buffers_target.unwrap_or(0),
-        cluster_ram_used_before_bytes: totals_before.memory_used,
-        cluster_ram_used_peak_bytes: totals_peak.memory_used,
-    };
+        warm_machine_id,
+    ))
+}
 
-    if let Some(path) = out_path {
-        let json = serde_json::to_string_pretty(&report)?;
-        std::fs::write(path, json)
-            .with_context(|| format!("write benchmark JSON to {}", path.display()))?;
+struct ColdArmNames {
+    target_name: String,
+    boot_disk_name: String,
+    data_disk_name: String,
+    machine_name: String,
+}
+
+async fn run_cold_arm(
+    virtax: &VirtaxClient,
+    cfg: &ContextConfig,
+    input: &OrderedTrialInput<'_>,
+    names: &ColdArmNames,
+    max_aid: u64,
+    cold_handle: &mut ColdArmHandle,
+) -> Result<BenchSide> {
+    {
+        let journal = Journal::open(&cfg.db_path)?;
+        journal.begin_op(
+            &cold_handle.op_id,
+            "bench-cold",
+            &names.target_name,
+            "REQUESTED",
+        )?;
     }
 
-    Ok(report)
+    let cold_labels = [("warmbranch", "true"), ("wb-bench", "cold")];
+    let t_cold = Instant::now();
+    let (cold_boot_res, cold_data_res) = tokio::join!(
+        virtax.disk_copy(
+            &input.snap.boot_disk_id,
+            &names.boot_disk_name,
+            &cold_labels
+        ),
+        virtax.disk_copy(
+            &input.snap.data_disk_id,
+            &names.data_disk_name,
+            &cold_labels
+        ),
+    );
+    if let Ok(ref d) = cold_boot_res {
+        cold_handle.resources.disk_ids.push(d.id.clone());
+    }
+    if let Ok(ref d) = cold_data_res {
+        cold_handle.resources.disk_ids.push(d.id.clone());
+    }
+    {
+        let journal = Journal::open(&cfg.db_path)?;
+        journal.update_op(
+            &cold_handle.op_id,
+            "DISK_ALLOCATED",
+            &cold_handle.resources,
+            None,
+        )?;
+    }
+    let cold_boot = cold_boot_res?;
+    let cold_data = cold_data_res?;
+    tokio::try_join!(
+        virtax.disk_ready(&cold_boot.id),
+        virtax.disk_ready(&cold_data.id),
+    )?;
+
+    let cold_mch = virtax
+        .create_pg_source_machine(PgSourceSpec {
+            name: names.machine_name.clone(),
+            boot_disk_id: cold_boot.id.clone(),
+            data_disk_id: cold_data.id.clone(),
+            network_id: input.src.network_id.clone(),
+            cpus: input.profile.cpus,
+            memory_bytes: input.profile.memory_bytes,
+            database: input.src.database.clone(),
+            password: input.src.pg_password.clone(),
+            shared_buffers: input.profile.shared_buffers.clone(),
+            guest_service_name: GUEST_SERVICE_NAME.to_owned(),
+            guest_service_config_json: serde_json::json!({
+                "host_service_endpoint": input.profile.host_service_endpoint,
+                "pg_host": "127.0.0.1",
+                "pg_port": 5432,
+                "database": input.src.database,
+                "target_relation": input.src.target_relation,
+                "pg_user": input.src.pg_user,
+                "pg_password": input.src.pg_password,
+                "branch_name": names.target_name,
+            })
+            .to_string(),
+            labels: vec![
+                ("warmbranch".into(), "true".into()),
+                ("wb-bench".into(), "cold".into()),
+            ],
+        })
+        .await?;
+    cold_handle.resources.machine_ids.push(cold_mch.id.clone());
+    {
+        let journal = Journal::open(&cfg.db_path)?;
+        journal.update_op(
+            &cold_handle.op_id,
+            "MACHINE_CREATED",
+            &cold_handle.resources,
+            None,
+        )?;
+    }
+
+    virtax
+        .machine_wait_phase(&cold_mch.id, Phase::Running, Duration::from_secs(60))
+        .await?;
+    wait_pg_tcp_ready(
+        virtax,
+        &cold_mch.id,
+        &input.src.database,
+        &input.src.pg_user,
+        &input.src.pg_password,
+        Duration::from_secs(60),
+    )
+    .await?;
+    let cold_sql_ms = u64::try_from(t_cold.elapsed().as_millis()).unwrap_or(u64::MAX);
+
+    let cold_inspect = call_inspect_with_retry(
+        virtax,
+        &cold_mch.id,
+        &input.src.database,
+        &input.src.target_relation,
+        Duration::from_secs(10),
+    )
+    .await?;
+    if !shared_buffers_equal(&cold_inspect.shared_buffers, &input.profile.shared_buffers) {
+        bail!(
+            "cold disk branch shared_buffers ({:?}) does not match source ({:?})",
+            cold_inspect.shared_buffers,
+            input.profile.shared_buffers
+        );
+    }
+    if cold_inspect.pg_version != input.profile.pg_version {
+        bail!(
+            "cold disk branch PostgreSQL version ({:?}) does not match source ({:?})",
+            cold_inspect.pg_version,
+            input.profile.pg_version
+        );
+    }
+
+    if cold_inspect.postmaster_start_time == input.snap.postmaster_start_time
+        || cold_inspect.resident_buffers_target != 0
+    {
+        bail!("cold arm did not start with a fresh postmaster and an empty target cache");
+    }
+    check_residency(virtax, &cold_mch.id, input.src, false).await?;
+    let cold_q1 = run_5k_indexed_lookup(
+        virtax,
+        &cold_mch.id,
+        &input.src.database,
+        &input.src.pg_user,
+        &input.src.pg_password,
+        max_aid,
+    )
+    .await?;
+    let cold_q2 = run_5k_indexed_lookup(
+        virtax,
+        &cold_mch.id,
+        &input.src.database,
+        &input.src.pg_user,
+        &input.src.pg_password,
+        max_aid,
+    )
+    .await?;
+    let cold_tps = run_pgbench_select(
+        virtax,
+        &cold_mch.id,
+        &input.src.database,
+        &input.src.pg_user,
+        &input.src.pg_password,
+    )
+    .await?;
+
+    Ok(BenchSide {
+        create_to_sql_ms: cold_sql_ms,
+        verify_and_publish_ms: None,
+        buffers_before_first_query: cold_inspect.resident_buffers_target,
+        postmaster_preserved: cold_inspect.postmaster_start_time
+            == input.snap.postmaster_start_time,
+        first_lookup_5k: cold_q1,
+        second_lookup_5k: cold_q2,
+        pgbench_select_tps: cold_tps,
+    })
+}
+
+pub(crate) async fn run_ordered_trial(
+    virtax: &VirtaxClient,
+    cfg: &ContextConfig,
+    input: &OrderedTrialInput<'_>,
+) -> std::result::Result<OrderedTrialOutcome, TrialFailure> {
+    let max_aid = u64::from(input.scale.max(1)) * 100_000;
+    let ts = now_ms();
+    let (warm_name, cold_op_id, cold_names) = if input.tag == "bench" {
+        (
+            format!("bench-warm-{ts}"),
+            new_op_id("bench-cold"),
+            ColdArmNames {
+                target_name: "cold-bench".to_owned(),
+                boot_disk_name: format!("wb-bench-cold-boot-{ts}"),
+                data_disk_name: format!("wb-bench-cold-data-{ts}"),
+                machine_name: format!("wb-bench-cold-{ts}"),
+            },
+        )
+    } else {
+        (
+            format!("{}-warm", input.tag),
+            format!("op-bench-cold-{}", input.tag),
+            ColdArmNames {
+                target_name: format!("{}-cold", input.tag),
+                boot_disk_name: format!("wb-{}-cold-boot", input.tag),
+                data_disk_name: format!("wb-{}-cold-data", input.tag),
+                machine_name: format!("wb-{}-cold", input.tag),
+            },
+        )
+    };
+
+    match input.order {
+        TrialOrder::WarmFirst => {
+            let (warm_branch, warm_machine_id) =
+                match run_warm_arm(virtax, cfg, input.src, input.snap, &warm_name, max_aid).await {
+                    Ok(v) => v,
+                    Err(error) => {
+                        let cleanup_errors =
+                            cleanup_named_best_effort(virtax, cfg, &warm_name).await;
+                        return Err(TrialFailure {
+                            error,
+                            cleanup_errors,
+                        });
+                    }
+                };
+
+            if !input.keep_arms_alive {
+                let warm_cleanup = cleanup_named_best_effort(virtax, cfg, &warm_name).await;
+                if !warm_cleanup.is_empty() {
+                    return Err(TrialFailure {
+                        error: anyhow!("warm arm cleanup failed before cold arm"),
+                        cleanup_errors: warm_cleanup,
+                    });
+                }
+            }
+
+            let mut cold_handle = ColdArmHandle {
+                op_id: cold_op_id,
+                resources: OperationResources::default(),
+            };
+            let cold_disk_branch = match run_cold_arm(
+                virtax,
+                cfg,
+                input,
+                &cold_names,
+                max_aid,
+                &mut cold_handle,
+            )
+            .await
+            {
+                Ok(v) => v,
+                Err(error) => {
+                    let mut cleanup_errors = cleanup_cold_arm(virtax, cfg, &cold_handle).await;
+                    if input.keep_arms_alive {
+                        cleanup_errors
+                            .extend(cleanup_named_best_effort(virtax, cfg, &warm_name).await);
+                    }
+                    return Err(TrialFailure {
+                        error,
+                        cleanup_errors,
+                    });
+                }
+            };
+
+            if input.keep_arms_alive {
+                Ok(OrderedTrialOutcome {
+                    order: TrialOrder::WarmFirst,
+                    warm_branch,
+                    cold_disk_branch,
+                    live_arms: Some(LiveTrialArms {
+                        warm_branch_name: warm_name,
+                        warm_machine_id,
+                        cold: cold_handle,
+                    }),
+                    cleanup_errors: Vec::new(),
+                })
+            } else {
+                let cleanup_errors = cleanup_cold_arm(virtax, cfg, &cold_handle).await;
+                Ok(OrderedTrialOutcome {
+                    order: TrialOrder::WarmFirst,
+                    warm_branch,
+                    cold_disk_branch,
+                    live_arms: None,
+                    cleanup_errors,
+                })
+            }
+        }
+        TrialOrder::ColdFirst => {
+            let mut cold_handle = ColdArmHandle {
+                op_id: cold_op_id,
+                resources: OperationResources::default(),
+            };
+            let cold_disk_branch = match run_cold_arm(
+                virtax,
+                cfg,
+                input,
+                &cold_names,
+                max_aid,
+                &mut cold_handle,
+            )
+            .await
+            {
+                Ok(v) => v,
+                Err(error) => {
+                    let cleanup_errors = cleanup_cold_arm(virtax, cfg, &cold_handle).await;
+                    return Err(TrialFailure {
+                        error,
+                        cleanup_errors,
+                    });
+                }
+            };
+
+            if !input.keep_arms_alive {
+                let cold_cleanup = cleanup_cold_arm(virtax, cfg, &cold_handle).await;
+                if !cold_cleanup.is_empty() {
+                    return Err(TrialFailure {
+                        error: anyhow!("cold arm cleanup failed before warm arm"),
+                        cleanup_errors: cold_cleanup,
+                    });
+                }
+            }
+
+            let (warm_branch, warm_machine_id) =
+                match run_warm_arm(virtax, cfg, input.src, input.snap, &warm_name, max_aid).await {
+                    Ok(v) => v,
+                    Err(error) => {
+                        let mut cleanup_errors =
+                            cleanup_named_best_effort(virtax, cfg, &warm_name).await;
+                        if input.keep_arms_alive {
+                            cleanup_errors
+                                .extend(cleanup_cold_arm(virtax, cfg, &cold_handle).await);
+                        }
+                        return Err(TrialFailure {
+                            error,
+                            cleanup_errors,
+                        });
+                    }
+                };
+
+            if input.keep_arms_alive {
+                Ok(OrderedTrialOutcome {
+                    order: TrialOrder::ColdFirst,
+                    warm_branch,
+                    cold_disk_branch,
+                    live_arms: Some(LiveTrialArms {
+                        warm_branch_name: warm_name,
+                        warm_machine_id,
+                        cold: cold_handle,
+                    }),
+                    cleanup_errors: Vec::new(),
+                })
+            } else {
+                let cleanup_errors = cleanup_named_best_effort(virtax, cfg, &warm_name).await;
+                Ok(OrderedTrialOutcome {
+                    order: TrialOrder::ColdFirst,
+                    warm_branch,
+                    cold_disk_branch,
+                    live_arms: None,
+                    cleanup_errors,
+                })
+            }
+        }
+    }
+}
+
+async fn cleanup_cold_arm(
+    virtax: &VirtaxClient,
+    cfg: &ContextConfig,
+    handle: &ColdArmHandle,
+) -> Vec<String> {
+    let mut errs = Vec::new();
+    for mch_id in &handle.resources.machine_ids {
+        if let Err(err) = virtax.stop_and_remove_machine(mch_id).await {
+            warn!(op_id = %handle.op_id, machine = %mch_id, %err, "cold arm machine cleanup failed");
+            errs.push(format!("cold machine {mch_id}: {err}"));
+        }
+    }
+    for disk_id in &handle.resources.disk_ids {
+        if let Err(err) = virtax.disk_remove(disk_id).await {
+            warn!(op_id = %handle.op_id, disk = %disk_id, %err, "cold arm disk cleanup failed");
+            errs.push(format!("cold disk {disk_id}: {err}"));
+        }
+    }
+
+    match Journal::open(&cfg.db_path) {
+        Ok(journal) => {
+            if errs.is_empty() {
+                if let Err(err) =
+                    journal.update_op(&handle.op_id, "COMMITTED", &handle.resources, None)
+                {
+                    errs.push(format!("update cold WAL op {}: {err}", handle.op_id));
+                }
+            } else {
+                let joined = errs.join("; ");
+                if let Err(err) = journal.update_op(
+                    &handle.op_id,
+                    "CLEANUP_FAILED",
+                    &handle.resources,
+                    Some(&joined),
+                ) {
+                    errs.push(format!("mark cold WAL op {} failed: {err}", handle.op_id));
+                }
+            }
+        }
+        Err(err) => {
+            errs.push(format!(
+                "open journal for cold WAL op {}: {err}",
+                handle.op_id
+            ));
+        }
+    }
+    errs
+}
+
+async fn cleanup_incomplete_ops_for_target(
+    virtax: &VirtaxClient,
+    cfg: &ContextConfig,
+    target_name: &str,
+) -> Vec<String> {
+    let mut errs = Vec::new();
+    let (matching, protected_machines, protected_points, protected_disks, protected_networks) = {
+        let journal = match Journal::open(&cfg.db_path) {
+            Ok(j) => j,
+            Err(err) => {
+                errs.push(format!(
+                    "open journal to clean incomplete ops for {target_name:?}: {err}"
+                ));
+                return errs;
+            }
+        };
+
+        let ops = match journal.list_incomplete_ops() {
+            Ok(v) => v,
+            Err(err) => {
+                errs.push(format!("list incomplete ops for {target_name:?}: {err}"));
+                return errs;
+            }
+        };
+        let matching: Vec<_> = ops
+            .into_iter()
+            .filter(|op| op.target_name == target_name)
+            .collect();
+        if matching.is_empty() {
+            return errs;
+        }
+
+        let mut protected_machines = HashSet::new();
+        let mut protected_points = HashSet::new();
+        let mut protected_disks = HashSet::new();
+        let mut protected_networks = HashSet::new();
+        match journal.list_sources() {
+            Ok(sources) => {
+                for s in sources {
+                    protected_machines.insert(s.machine_id);
+                    protected_disks.insert(s.boot_disk_id);
+                    protected_disks.insert(s.data_disk_id);
+                    protected_networks.insert(s.network_id);
+                }
+            }
+            Err(err) => {
+                errs.push(format!("list protected sources for {target_name:?}: {err}"));
+                return errs;
+            }
+        }
+        match journal.list_snapshots() {
+            Ok(snaps) => {
+                for sn in snaps {
+                    protected_points.insert(sn.point_id);
+                    protected_disks.insert(sn.boot_disk_id);
+                    protected_disks.insert(sn.data_disk_id);
+                }
+            }
+            Err(err) => {
+                errs.push(format!(
+                    "list protected snapshots for {target_name:?}: {err}"
+                ));
+                return errs;
+            }
+        }
+        match journal.list_branches() {
+            Ok(branches) => {
+                for b in branches {
+                    protected_machines.insert(b.machine_id);
+                    protected_disks.insert(b.boot_disk_id);
+                    protected_disks.insert(b.data_disk_id);
+                    protected_networks.insert(b.network_id);
+                }
+            }
+            Err(err) => {
+                errs.push(format!(
+                    "list protected branches for {target_name:?}: {err}"
+                ));
+                return errs;
+            }
+        }
+        (
+            matching,
+            protected_machines,
+            protected_points,
+            protected_disks,
+            protected_networks,
+        )
+    };
+
+    for op in matching {
+        let mut op_errs = Vec::new();
+        for mch in &op.resources.machine_ids {
+            if !protected_machines.contains(mch)
+                && let Err(err) = virtax.stop_and_remove_machine(mch).await
+            {
+                op_errs.push(format!("op {} machine {mch}: {err}", op.op_id));
+            }
+        }
+        for pt in &op.resources.point_ids {
+            if !protected_points.contains(pt)
+                && let Err(err) = virtax.point_remove(pt).await
+            {
+                op_errs.push(format!("op {} point {pt}: {err}", op.op_id));
+            }
+        }
+        for dsk in &op.resources.disk_ids {
+            if !protected_disks.contains(dsk)
+                && let Err(err) = virtax.disk_remove(dsk).await
+            {
+                op_errs.push(format!("op {} disk {dsk}: {err}", op.op_id));
+            }
+        }
+        for net in &op.resources.network_ids {
+            if !protected_networks.contains(net)
+                && let Err(err) = virtax.remove_network(net).await
+            {
+                op_errs.push(format!("op {} network {net}: {err}", op.op_id));
+            }
+        }
+        if let Some(src_name) = &op.resources.source_to_restore {
+            let _ = notify_proxy(
+                &cfg.proxy_control,
+                &format!("/resume/{src_name}"),
+                Duration::from_secs(3),
+            )
+            .await;
+        }
+
+        match Journal::open(&cfg.db_path) {
+            Ok(journal) => {
+                if let Some(src_name) = &op.resources.source_to_restore {
+                    let _ = journal.set_source_state(src_name, "SERVING");
+                }
+                if op_errs.is_empty() {
+                    if let Err(err) = journal.update_op(
+                        &op.op_id,
+                        "ROLLED_BACK",
+                        &op.resources,
+                        Some("cleaned up after failed benchmark operation"),
+                    ) {
+                        errs.push(format!("mark op {} rolled back: {err}", op.op_id));
+                    }
+                } else {
+                    let joined = op_errs.join("; ");
+                    let _ = journal.update_op(
+                        &op.op_id,
+                        "RECONCILE_RETRY",
+                        &op.resources,
+                        Some(&joined),
+                    );
+                    errs.extend(op_errs);
+                }
+            }
+            Err(err) => {
+                errs.extend(op_errs);
+                errs.push(format!("reopen journal to update op {}: {err}", op.op_id));
+            }
+        }
+    }
+    errs
+}
+
+enum NamedTarget {
+    Branch(BranchRecord),
+    Snapshot,
+    Source { rec: SourceRecord, has_deps: bool },
+    None,
+}
+
+pub(crate) async fn cleanup_named_best_effort(
+    virtax: &VirtaxClient,
+    cfg: &ContextConfig,
+    name: &str,
+) -> Vec<String> {
+    let mut errs = Vec::new();
+    let target = {
+        let journal = match Journal::open(&cfg.db_path) {
+            Ok(j) => j,
+            Err(err) => {
+                errs.push(format!("open journal to clean {name:?}: {err}"));
+                return errs;
+            }
+        };
+        match journal.get_branch(name) {
+            Ok(Some(branch)) => NamedTarget::Branch(branch),
+            Ok(None) => match journal.get_snapshot(name) {
+                Ok(Some(_)) => NamedTarget::Snapshot,
+                Ok(None) => match journal.get_source(name) {
+                    Ok(Some(src)) => {
+                        let has_deps = journal
+                            .list_branches()
+                            .map(|v| v.iter().any(|b| b.source_name == name))
+                            .unwrap_or(true)
+                            || journal
+                                .list_snapshots()
+                                .map(|v| v.iter().any(|s| s.source_name == name))
+                                .unwrap_or(true);
+                        NamedTarget::Source { rec: src, has_deps }
+                    }
+                    Ok(None) => NamedTarget::None,
+                    Err(err) => {
+                        errs.push(format!("lookup source {name:?} for cleanup: {err}"));
+                        return errs;
+                    }
+                },
+                Err(err) => {
+                    errs.push(format!("lookup snapshot {name:?} for cleanup: {err}"));
+                    return errs;
+                }
+            },
+            Err(err) => {
+                errs.push(format!("lookup branch {name:?} for cleanup: {err}"));
+                return errs;
+            }
+        }
+    };
+
+    // Reconcile interrupted publication before unprotecting registered resources.
+    errs.extend(cleanup_incomplete_ops_for_target(virtax, cfg, name).await);
+    match target {
+        NamedTarget::Branch(branch) => {
+            if let Err(err) = remove_named(virtax, cfg, name).await {
+                warn!(branch = %name, %err, "remove_named failed for branch; attempting remaining resource cleanup");
+                errs.push(format!("remove_named branch {name:?}: {err}"));
+                // remove_named short-circuits on the first `?`, so attempt every remaining resource best-effort.
+                if let Err(e) = virtax.stop_and_remove_machine(&branch.machine_id).await {
+                    errs.push(format!(
+                        "branch {name:?} machine {}: {e}",
+                        branch.machine_id
+                    ));
+                }
+                if let Err(e) = virtax.disk_remove(&branch.boot_disk_id).await {
+                    errs.push(format!(
+                        "branch {name:?} boot disk {}: {e}",
+                        branch.boot_disk_id
+                    ));
+                }
+                if let Err(e) = virtax.disk_remove(&branch.data_disk_id).await {
+                    errs.push(format!(
+                        "branch {name:?} data disk {}: {e}",
+                        branch.data_disk_id
+                    ));
+                }
+            }
+        }
+        NamedTarget::Snapshot => {
+            if let Err(err) = remove_named(virtax, cfg, name).await {
+                warn!(snapshot = %name, %err, "remove_named failed for snapshot");
+                errs.push(format!("remove_named snapshot {name:?}: {err}"));
+            }
+        }
+        NamedTarget::Source { rec: src, has_deps } => {
+            if let Err(err) = remove_named(virtax, cfg, name).await {
+                warn!(source = %name, %err, "remove_named failed for source; attempting remaining resource cleanup");
+                errs.push(format!("remove_named source {name:?}: {err}"));
+                if !has_deps {
+                    if let Err(e) = virtax.stop_and_remove_machine(&src.machine_id).await {
+                        errs.push(format!("source {name:?} machine {}: {e}", src.machine_id));
+                    }
+                    if let Err(e) = virtax.disk_remove(&src.boot_disk_id).await {
+                        errs.push(format!(
+                            "source {name:?} boot disk {}: {e}",
+                            src.boot_disk_id
+                        ));
+                    }
+                    if let Err(e) = virtax.disk_remove(&src.data_disk_id).await {
+                        errs.push(format!(
+                            "source {name:?} data disk {}: {e}",
+                            src.data_disk_id
+                        ));
+                    }
+                    if let Err(e) = virtax.remove_network(&src.network_id).await {
+                        errs.push(format!("source {name:?} network {}: {e}", src.network_id));
+                    }
+                }
+            }
+        }
+        NamedTarget::None => {}
+    }
+    errs
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_missing_metrics_and_changed_plans() {
+        let plan = r#"[{"Plan":{"Plans":[{"Node Type":"Index Scan","Relation Name":"pgbench_accounts","Index Cond":"aid = key","Actual Rows":1,"Actual Loops":5000}]}}]"#;
+        assert!(validate_lookup_plan(plan).is_ok());
+        assert!(validate_lookup_plan(&plan.replace("Index Scan", "Seq Scan")).is_err());
+        assert!(validate_lookup_plan(&plan.replace("5000", "4999")).is_err());
+        assert!(
+            parse_explain_json(r#"[{"Execution Time":1,"Plan":{"Shared Hit Blocks":3}}]"#).is_err()
+        );
+    }
 
     #[test]
     fn parses_postgres_explain_buffers_json() {
@@ -1558,5 +2923,233 @@ mod tests {
         assert!((parsed.execution_ms - 27.821).abs() < 1e-6);
         assert_eq!(parsed.shared_hit, 20000);
         assert_eq!(parsed.shared_read, 0);
+    }
+}
+
+#[cfg(test)]
+mod bench_compat_tests {
+    use super::*;
+    use warmbranch_proto::virtax::cluster::Placed;
+    use warmbranch_proto::virtax::machine::{
+        BlockDevice, Device, EnvValue, Environment, Inside, Kind, Run, Shape, UsesService, device,
+        env_value,
+    };
+
+    fn sample_source() -> SourceRecord {
+        SourceRecord {
+            name: "main".to_owned(),
+            machine_id: "mch_src".to_owned(),
+            network_id: "net_1".to_owned(),
+            boot_disk_id: "dsk_boot".to_owned(),
+            data_disk_id: "dsk_data".to_owned(),
+            database: "bench".to_owned(),
+            target_relation: "pgbench_accounts".to_owned(),
+            pg_user: "postgres".to_owned(),
+            pg_password: "test-password-not-secret".to_owned(),
+            postmaster_start_time: "2026-12-22 15:00:00+00".to_owned(),
+            proxy_port: 15432,
+            state: "SERVING".to_owned(),
+            created_at_ms: 1,
+        }
+    }
+
+    fn sample_placed(cpus: u32, memory_bytes: u64, shared_buffers: &str, host_ep: &str) -> Placed {
+        let mut env = HashMap::new();
+        env.insert(
+            "POSTGRES_PASSWORD".to_owned(),
+            EnvValue {
+                env_value: Some(env_value::EnvValue::Value(
+                    "test-password-not-secret".into(),
+                )),
+            },
+        );
+        env.insert(
+            "POSTGRES_DB".to_owned(),
+            EnvValue {
+                env_value: Some(env_value::EnvValue::Value("bench".into())),
+            },
+        );
+        env.insert(
+            "PGDATA".to_owned(),
+            EnvValue {
+                env_value: Some(env_value::EnvValue::Value(
+                    "/var/lib/postgresql/data/pgdata".into(),
+                )),
+            },
+        );
+
+        Placed {
+            id: "mch_src".to_owned(),
+            phase: Phase::Running as i32,
+            shape: Some(Shape {
+                cpus,
+                memory: memory_bytes,
+                most: None,
+                kind: Kind::Oci as i32,
+                devices: vec![Device {
+                    kind: Some(device::Kind::Block(BlockDevice {
+                        name: "pgdata".to_owned(),
+                        disk: "dsk_data".to_owned(),
+                        mount_at: Some("/var/lib/postgresql/data".to_owned()),
+                    })),
+                }],
+            }),
+            inside: Some(Inside {
+                run: Some(Run {
+                    command: Vec::new(),
+                    args: vec![
+                        "postgres".into(),
+                        "-c".into(),
+                        format!("shared_buffers={shared_buffers}"),
+                        "-c".into(),
+                        "listen_addresses=127.0.0.1".into(),
+                        "-c".into(),
+                        "checkpoint_timeout=15min".into(),
+                        "-c".into(),
+                        "max_wal_size=2GB".into(),
+                        "-c".into(),
+                        "log_checkpoints=on".into(),
+                    ],
+                    workdir: None,
+                    user: None,
+                    when_it_ends: None,
+                    stop_signal: None,
+                }),
+                environment: Some(Environment {
+                    env,
+                    env_from: Vec::new(),
+                    files: Vec::new(),
+                }),
+                services: vec![UsesService {
+                    service: GUEST_SERVICE_NAME.to_owned(),
+                    config: Some(
+                        serde_json::json!({
+                            "host_service_endpoint": host_ep,
+                            "pg_host": "127.0.0.1",
+                            "pg_port": 5432,
+                            "pg_user": "postgres",
+                            "database": "bench",
+                            "target_relation": "pgbench_accounts",
+                        })
+                        .to_string(),
+                    ),
+                }],
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn sample_inspect(shared_buffers: &str) -> InspectReply {
+        InspectReply {
+            ok: true,
+            machine_id: "mch_src".to_owned(),
+            pg_version: "17.2".to_owned(),
+            postmaster_start_time: "2026-12-22 15:00:00+00".to_owned(),
+            in_recovery: false,
+            database_size_bytes: 256 << 20,
+            shared_buffers: shared_buffers.to_owned(),
+            resident_buffers_target: 28000,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn parses_pg_memory_sizes_and_compares_units() {
+        assert_eq!(parse_pg_memory_bytes("512MB"), Some(512 * 1024 * 1024));
+        assert_eq!(parse_pg_memory_bytes("65536"), Some(512 * 1024 * 1024));
+        assert!(shared_buffers_equal("1024MB", "1GB"));
+        assert!(shared_buffers_equal("512MB", "524288kB"));
+        assert!(!shared_buffers_equal("512MB", "256MB"));
+        assert_eq!(parse_pg_memory_bytes("0MB"), None);
+        assert_eq!(parse_pg_memory_bytes(""), None);
+        assert_eq!(parse_pg_memory_bytes("abc"), None);
+    }
+
+    #[test]
+    fn validates_compatible_source_vm_and_extracts_custom_sizing() {
+        let src = sample_source();
+        let placed = sample_placed(4, 2048 << 20, "1024MB", "http://169.254.169.253:9090");
+        let inspect = sample_inspect("1GB");
+
+        let profile = validate_source_vm_compatibility(&src, &placed, &inspect).unwrap();
+        assert_eq!(profile.cpus, 4);
+        assert_eq!(profile.memory_bytes, 2048 << 20);
+        assert_eq!(profile.shared_buffers, "1024MB");
+        assert_eq!(profile.host_service_endpoint, "http://169.254.169.253:9090");
+        assert_eq!(profile.pg_version, "17.2");
+    }
+
+    #[test]
+    fn rejects_incompatible_source_vm_settings() {
+        let src = sample_source();
+        let inspect = sample_inspect("512MB");
+
+        let mut hibernated = sample_placed(2, 1536 << 20, "512MB", DEFAULT_HOST_SERVICE_ENDPOINT);
+        hibernated.phase = Phase::Hibernated as i32;
+        assert!(validate_source_vm_compatibility(&src, &hibernated, &inspect).is_err());
+
+        let mut efi = sample_placed(2, 1536 << 20, "512MB", DEFAULT_HOST_SERVICE_ENDPOINT);
+        efi.shape.as_mut().unwrap().kind = Kind::Efi as i32;
+        assert!(validate_source_vm_compatibility(&src, &efi, &inspect).is_err());
+
+        let mut extra_flag = sample_placed(2, 1536 << 20, "512MB", DEFAULT_HOST_SERVICE_ENDPOINT);
+        extra_flag
+            .inside
+            .as_mut()
+            .unwrap()
+            .run
+            .as_mut()
+            .unwrap()
+            .args
+            .extend(["-c".into(), "work_mem=64MB".into()]);
+        assert!(validate_source_vm_compatibility(&src, &extra_flag, &inspect).is_err());
+
+        let placed = sample_placed(2, 1536 << 20, "512MB", DEFAULT_HOST_SERVICE_ENDPOINT);
+        let mismatched_inspect = sample_inspect("256MB");
+        assert!(validate_source_vm_compatibility(&src, &placed, &mismatched_inspect).is_err());
+
+        let mut recovery_inspect = sample_inspect("512MB");
+        recovery_inspect.in_recovery = true;
+        assert!(validate_source_vm_compatibility(&src, &placed, &recovery_inspect).is_err());
+
+        let mut bad_rel_src = sample_source();
+        bad_rel_src.target_relation = "custom_table".to_owned();
+        assert!(validate_source_vm_compatibility(&bad_rel_src, &placed, &inspect).is_err());
+    }
+
+    #[test]
+    fn validates_pgbench_dataset_and_live_settings() {
+        let ok_probe = PgBenchCompatProbe {
+            has_accounts: true,
+            has_branches: true,
+            has_buffercache: true,
+            branches_count: 15,
+            accounts_count: 1_500_000,
+            indexed_aid: true,
+            working_pages: 28717,
+            min_aid: Some(1),
+            max_aid: Some(1_500_000),
+            checkpoint_timeout: "15min".to_owned(),
+            max_wal_size: "2GB".to_owned(),
+            log_checkpoints: "on".to_owned(),
+        };
+        assert!(validate_pgbench_probe("main", 15, &ok_probe).is_ok());
+        let mut invalid = ok_probe.clone();
+        invalid.accounts_count -= 1;
+        assert!(validate_pgbench_probe("main", 15, &invalid).is_err());
+        invalid = ok_probe.clone();
+        invalid.indexed_aid = false;
+        assert!(validate_pgbench_probe("main", 15, &invalid).is_err());
+        assert!(validate_pgbench_probe("main", 10, &ok_probe).is_err());
+
+        let mut missing_ext = PgBenchCompatProbe {
+            has_buffercache: false,
+            ..ok_probe
+        };
+        assert!(validate_pgbench_probe("main", 15, &missing_ext).is_err());
+
+        missing_ext.has_buffercache = true;
+        missing_ext.checkpoint_timeout = "5min".to_owned();
+        assert!(validate_pgbench_probe("main", 15, &missing_ext).is_err());
     }
 }

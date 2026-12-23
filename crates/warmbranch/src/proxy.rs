@@ -248,7 +248,11 @@ impl ProxySupervisor {
             });
         }
 
-        Ok(self.endpoints.read().expect("endpoints rwlock poisoned").len())
+        Ok(self
+            .endpoints
+            .read()
+            .expect("endpoints rwlock poisoned")
+            .len())
     }
 
     pub fn status_snapshot(&self) -> Vec<EndpointStatus> {
@@ -298,10 +302,7 @@ impl ProxySupervisor {
     }
 }
 
-async fn ensure_running_with_wake(
-    sup: &ProxySupervisor,
-    rt: &EndpointRuntime,
-) -> Result<()> {
+async fn ensure_running_with_wake(sup: &ProxySupervisor, rt: &EndpointRuntime) -> Result<()> {
     // Fast path: only bypass wake_lock when not currently waking and machine is already running.
     if !rt.waking.load(Ordering::Acquire) {
         let m = sup.virtax.machine_get(&rt.entry.machine_id).await?;
@@ -620,9 +621,8 @@ mod tests {
         assert_eq!(gate.active_count(), 1);
 
         let gate_drain = Arc::clone(&gate);
-        let drain_task = tokio::spawn(async move {
-            gate_drain.begin_drain(Duration::from_secs(2)).await
-        });
+        let drain_task =
+            tokio::spawn(async move { gate_drain.begin_drain(Duration::from_secs(2)).await });
 
         tokio::time::sleep(Duration::from_millis(30)).await;
         assert!(!gate.is_admitting());

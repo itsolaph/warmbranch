@@ -181,11 +181,7 @@ impl VirtaxClient {
         Ok(c.nodes(NodesRequest {}).await?.into_inner())
     }
 
-    pub async fn create_network(
-        &self,
-        name: &str,
-        labels: &[(&str, &str)],
-    ) -> Result<Network> {
+    pub async fn create_network(&self, name: &str, labels: &[(&str, &str)]) -> Result<Network> {
         let mut c = self.network.clone();
         let resp = c
             .create(NetCreateRequest {
@@ -446,6 +442,29 @@ impl VirtaxClient {
         network_id: &str,
         labels: &[(&str, &str)],
     ) -> Result<Placed> {
+        self.create_machine_from_point_on(
+            name,
+            point_id,
+            boot_disk_copy_id,
+            data_disk_copy_id,
+            network_id,
+            labels,
+            None,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_machine_from_point_on(
+        &self,
+        name: &str,
+        point_id: &str,
+        boot_disk_copy_id: &str,
+        data_disk_copy_id: &str,
+        network_id: &str,
+        labels: &[(&str, &str)],
+        worker: Option<&str>,
+    ) -> Result<Placed> {
         let req = MachineCreateRequest {
             start: Some(Start {
                 from: Some(start::From::Point(FromPoint {
@@ -475,7 +494,7 @@ impl VirtaxClient {
                     })),
                 },
             ],
-            on: None,
+            on: worker.map(str::to_owned),
         };
 
         let mut c = self.machine.clone();

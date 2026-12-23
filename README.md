@@ -2,9 +2,24 @@
 
 Memory-preserving live database branching for unmodified PostgreSQL (`postgres:17-alpine`) built on [Virtax](https://github.com/boxd-sh/virtax).
 
+## The first query, then the same query again
+
+A fork of a running PostgreSQL 17 server kept the postmaster start time and **28,717 cached pages**. The control booted a new postmaster from copies of the same disks. Both ran the same deterministic 5,000-key lookup twice.
+
+| Single-worker run | First query: warm / disk | Repeat: warm / disk | First-query shared reads: warm / disk |
+| --- | ---: | ---: | ---: |
+| [Recorded demo](benchmarks/a8157ec-pg17-scale15.json) | **496.567** / 2,124.591 ms | 42.341 / **21.546** ms | 0 / 8,776 |
+| [Earlier run](benchmarks/live-pg17-scale15.json) | **470.267** / 1,920.419 ms | 32.678 / **27.949** ms | 0 / 8,776 |
+
+These are PostgreSQL execution times, not VM boot or end-to-end client latency. The disk control won both repeats. A PostgreSQL shared read counts a block brought into shared buffers; it does not establish physical device I/O. Both runs measured warm first. They are individual observations, not a distribution.
+
+[Watch the recorded run](https://raw.githubusercontent.com/itsolaph/warmbranch/ee5f3de93f30f3f01b53b896363983cb6fc5401e/WarmBranch-Virtax-Demo.mp4) · [Original measurement](https://github.com/itsolaph/warmbranch/blob/ee5f3de93f30f3f01b53b896363983cb6fc5401e/benchmarks/a8157ec-pg17-scale15.json) · [Correctness limits](CORRECTNESS.md)
+
+**Hackathon work.** We built the guest and host services, coordinator, journal, proxy and benchmark for the Virtax Holiday Hackathon. PostgreSQL and Virtax are upstream software; see [NOTICE](NOTICE) for the protocol definitions. The video records coordinator `a8157ec`. The [experimental commands](EXPERIMENTS.md) in this checkout are newer and have no live results in the table.
+
 ## What it does
 
-Storage-level database branching (CoW filesystems, Neon-style page servers, thin-provisioned block snapshots) gives you a fast copy of disk blocks, but every new branch still has to boot a fresh PostgreSQL postmaster with an empty `shared_buffers` pool and an empty OS page cache. Until the working set is faulted back from storage, the first queries hit disk.
+A disk copy gives a new PostgreSQL process the data, but not the original process's shared buffers. A first query can spend much of its time rebuilding that working set.
 
 WarmBranch uses Virtax's live memory+disk `Point` capture and fork primitives together with a native Virtax `guest_service`, a worker-local `host_service`, and an `Inside/Tunnel` TCP proxy to fork a running PostgreSQL VM while keeping both its storage state **and** its live `shared_buffers` working set intact:
 
@@ -50,7 +65,7 @@ Standard Postgres branching systems split at the storage boundary. WarmBranch sp
   └──────────────────────────────────────────────────────────┘
 ```
 
-### Measured separation: storage state vs. `shared_buffers` vs. EPT first-touch
+### Earlier single-worker run: additional measurements
 
 Running `warmbranch bench --source main --scale 15` on a live single-node Virtax 0.1.18 cluster (`4 vCPU / 15 GiB RAM` nested-KVM Ubuntu 26.04 host, kernel `7.0.0-1021-gcp`, `virtax_host.ko` ABI 2, unmodified `postgres:17-alpine`, `2 vCPU / 1536 MiB RAM`, `shared_buffers=512MB`, `pgbench -i -s 15` = `1.5M` rows / `232.0 MiB`, `pg_prewarm` of `pgbench_accounts` + primary key = `28,717` 8 KiB pages / `224.4 MiB`):
 
@@ -59,18 +74,18 @@ Running `warmbranch bench --source main --scale 15` on a live single-node Virtax
 | Branch create -> SQL ready | **1,069 ms** *(incl. `VerifyBranch`)* | 2,665 ms |
 | `pg_postmaster_start_time()` preserved | **true** (zero restart) | false |
 | `pg_buffercache` pages before 1st query | **28,717** (`224.4 MiB`) | 0 |
-| Q1: 5,000 random indexed lookups (`EXPLAIN ANALYZE, BUFFERS`) | **470.3 ms** | 1,920.4 ms (**4.08x slower**) |
-| Q1: PostgreSQL `shared read` disk blocks | **0** (`shared hit = 20,003`) | 8,776 (`shared hit = 11,227`) |
-| Q2: 5,000 random indexed lookups (steady-state) | **32.7 ms** | 27.9 ms |
+| Q1: 5,000 deterministic indexed lookups (`EXPLAIN ANALYZE, BUFFERS`) | **470.3 ms** | 1,920.4 ms (**4.08x slower**) |
+| Q1: PostgreSQL `shared read` blocks | **0** (`shared hit = 20,003`) | 8,776 (`shared hit = 11,227`) |
+| Q2: 5,000 deterministic indexed lookups (repeat) | 32.7 ms | **27.9 ms** |
 | Immediate `pgbench -S` (4 clients, 2,000 tx) | **10,003 TPS** | 5,605 TPS (**1.78x**) |
 | Hibernate / Wake (`PHASE_HIBERNATED` -> SQL) | **445 ms / 694 ms** | n/a |
 | Post-wake Q1 5,000 lookups | **493.2 ms** (`shared read = 0`, `28,717` bufs) | n/a |
 
 Full raw JSON output is checked into [benchmarks/live-pg17-scale15.json](benchmarks/live-pg17-scale15.json).
 
-Two findings from live measurement that we explicitly document rather than hide:
-1. **KVM EPT first-touch cost is real and measurable.** On Q1, PostgreSQL issues **0** storage reads (`shared hit = 20,003, shared read = 0`), yet Q1 takes `470 ms` while Q2 drops to `32.7 ms`. That one-time delta is guest-memory page faulting through `virtax_host.ko` CoW EPT mappings on first access—still **4.08x faster** than cold block reads (`1,920 ms`, `8,776` disk reads) on nested KVM.
-2. **PostgreSQL `BAS_BULKREAD` bypasses `shared_buffers` by design.** Full sequential scans on tables larger than `shared_buffers / 4` intentionally use a 256 KiB ring buffer instead of populating `shared_buffers`. Benchmarks and workloads that benefit from warm `shared_buffers` are indexed OLTP lookups, joins, and prewarmed working sets.
+The older timing for create-to-SQL included branch verification on the warm side. New trials time both sides from disk-copy dispatch to the same SQL probe and record subsequent warm verification and publication separately. Do not pool these measurements.
+
+A zero shared-read count does not explain the entire difference between Q1 and Q2. Guest memory first-touch costs are one possible contributor. We did not instrument EPT faults. Sequential scans may also use a small buffer ring rather than the whole cache, so this experiment focuses on indexed reads.
 
 ## Repository layout
 

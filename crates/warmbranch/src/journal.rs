@@ -562,11 +562,21 @@ impl Journal {
         error: Option<&str>,
     ) -> Result<()> {
         let resources_json = serde_json::to_string(resources)?;
-        self.conn.execute(
+        let changed = self.conn.execute(
             "UPDATE operations SET state = ?1, resources_json = ?2, error = ?3, updated_at_ms = ?4
              WHERE op_id = ?5",
             params![state, resources_json, error, now_ms(), op_id],
         )?;
+        anyhow::ensure!(changed == 1, "missing journal operation");
+        // Only the opt-in laboratory binary can stop at durable WAL boundaries.
+        #[cfg(feature = "fault-injection")]
+        if matches!(
+            state,
+            "POINT_CREATED" | "DISK_ALLOCATED" | "MACHINE_CREATED"
+        ) && std::env::var("WARMBRANCH_EXIT_AFTER").as_deref() == Ok(state)
+        {
+            std::process::exit(86);
+        }
         Ok(())
     }
 
@@ -625,6 +635,71 @@ impl Journal {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn crash_boundary_keeps_durable_intent() {
+        use std::process::Command;
+        if let Some(path) = std::env::var_os("WB_CHILD_TEST_DB") {
+            let j = Journal::open(std::path::Path::new(&path)).unwrap();
+            let state = std::env::var("WARMBRANCH_EXIT_AFTER").unwrap();
+            j.begin_op("test", "trial", "fixture", "REQUESTED").unwrap();
+            let resources = OperationResources {
+                point_ids: if state == "POINT_CREATED" {
+                    vec!["point".into()]
+                } else {
+                    vec![]
+                },
+                disk_ids: if state != "POINT_CREATED" {
+                    vec!["boot".into(), "data".into()]
+                } else {
+                    vec![]
+                },
+                machine_ids: if state == "MACHINE_CREATED" {
+                    vec!["child".into()]
+                } else {
+                    vec![]
+                },
+                ..Default::default()
+            };
+            j.update_op("test", &state, &resources, None).unwrap();
+            return;
+        }
+        for state in ["POINT_CREATED", "DISK_ALLOCATED", "MACHINE_CREATED"] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("journal.db");
+            let status = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "journal::tests::crash_boundary_keeps_durable_intent",
+                ])
+                .env("WB_CHILD_TEST_DB", &path)
+                .env("WARMBRANCH_EXIT_AFTER", state)
+                .output()
+                .unwrap()
+                .status;
+            assert_eq!(
+                status.code(),
+                Some(if cfg!(feature = "fault-injection") {
+                    86
+                } else {
+                    0
+                })
+            );
+            let journal = Journal::open(&path).unwrap();
+            let pending = journal.list_incomplete_ops().unwrap();
+            assert_eq!(pending.len(), 1);
+            assert_eq!(pending[0].state, state);
+            let r = &pending[0].resources;
+            assert_eq!(r.point_ids.len(), usize::from(state == "POINT_CREATED"));
+            assert_eq!(r.machine_ids.len(), usize::from(state == "MACHINE_CREATED"));
+            assert_eq!(
+                r.disk_ids.len(),
+                if state == "POINT_CREATED" { 0 } else { 2 }
+            );
+            journal.update_op("test", "ROLLED_BACK", r, None).unwrap();
+            assert!(journal.list_incomplete_ops().unwrap().is_empty());
+        }
+    }
+
     use super::*;
 
     #[test]

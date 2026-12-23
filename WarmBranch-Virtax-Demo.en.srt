@@ -1,0 +1,125 @@
+1
+00:00:00,100 --> 00:00:01,121
+One account.
+
+2
+00:00:01,146 --> 00:00:03,106
+Two different balances.
+
+3
+00:00:03,131 --> 00:00:06,984
+How do you know the new database
+actually kept its memory?
+
+4
+00:00:07,009 --> 00:00:08,065
+Watch the clock.
+
+5
+00:00:08,090 --> 00:00:09,312
+This is Postgres,
+
+6
+00:00:09,337 --> 00:00:12,119
+just after we warmed up its cache.
+
+7
+00:00:12,144 --> 00:00:13,782
+WarmBranch takes a snapshot
+
+8
+00:00:13,807 --> 00:00:15,611
+of the running machine on Virtax,
+
+9
+00:00:15,636 --> 00:00:17,066
+then forks it.
+
+10
+00:00:17,767 --> 00:00:20,726
+We ask the host which machine
+we’re talking to.
+
+11
+00:00:20,751 --> 00:00:22,441
+Different machine.
+
+12
+00:00:22,466 --> 00:00:23,896
+Same Postgres start time,
+
+13
+00:00:23,921 --> 00:00:25,882
+down to the microsecond.
+
+14
+00:00:25,907 --> 00:00:28,959
+And all 28,717 pages
+
+15
+00:00:28,984 --> 00:00:30,414
+are still in cache.
+
+16
+00:00:31,645 --> 00:00:34,426
+Now I’ll change the same row twice.
+
+17
+00:00:34,451 --> 00:00:37,140
+777 on the original.
+
+18
+00:00:37,165 --> 00:00:40,071
+−333 on the branch.
+
+19
+00:00:40,096 --> 00:00:42,046
+Check the original again.
+
+20
+00:00:42,071 --> 00:00:43,543
+Still 777.
+
+21
+00:00:44,545 --> 00:00:46,828
+Let’s put the branch to sleep.
+
+22
+00:00:46,853 --> 00:00:49,406
+To wake it up, I just run a query.
+
+23
+00:00:49,431 --> 00:00:50,944
+There’s my negative balance.
+
+24
+00:00:50,969 --> 00:00:53,418
+And the cache is still warm.
+
+25
+00:00:53,443 --> 00:00:55,164
+So what did that save us?
+
+26
+00:00:55,564 --> 00:00:59,052
+Here’s one run,
+looking up 5,000 keys.
+
+27
+00:00:59,077 --> 00:01:02,961
+On a fresh boot, the first query
+took just over two seconds.
+
+28
+00:01:02,986 --> 00:01:06,256
+The warm branch took half a second.
+
+29
+00:01:06,281 --> 00:01:10,422
+Run it again, and the cold start
+actually wins.
+
+30
+00:01:10,522 --> 00:01:12,908
+The payoff is that very first query.
+

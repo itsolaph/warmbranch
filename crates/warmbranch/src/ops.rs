@@ -1756,7 +1756,9 @@ fn validate_source_vm_compatibility(
             src.machine_id
         )
     })?;
-    if !run.command.is_empty() {
+    // Virtax may expose the entrypoint and ENV resolved from the boot image.
+    let stock_entrypoint = run.command == ["docker-entrypoint.sh"];
+    if !run.command.is_empty() && !stock_entrypoint {
         bail!(
             "source {:?} specifies custom entrypoint command incompatible with cold disk branch",
             src.name
@@ -1903,6 +1905,38 @@ fn validate_source_vm_compatibility(
                         src.name
                     ),
                 },
+                "PATH"
+                | "LANG"
+                | "PG_MAJOR"
+                | "PG_VERSION"
+                | "PG_SHA256"
+                | "GOSU_VERSION"
+                | "DOCKER_PG_LLVM_DEPS"
+                    if stock_entrypoint =>
+                {
+                    let Some(env_value::EnvValue::Value(value)) = &v.env_value else {
+                        bail!("non-literal image metadata for {k}")
+                    };
+                    let valid = match k.as_str() {
+                        "PATH" => {
+                            value == "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+                        }
+                        "LANG" => value == "en_US.utf8",
+                        "PG_VERSION" => {
+                            Some(value.as_str()) == src_inspect.pg_version.split_whitespace().next()
+                        }
+                        "PG_MAJOR" => {
+                            Some(value.as_str()) == src_inspect.pg_version.split('.').next()
+                        }
+                        "PG_SHA256" => {
+                            value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
+                        }
+                        _ => !value.is_empty(),
+                    };
+                    if !valid {
+                        bail!("unexpected PostgreSQL image value for {k}")
+                    }
+                }
                 other => {
                     bail!(
                         "source {:?} has extra environment variable {other:?} incompatible with cold disk branch",
@@ -2315,6 +2349,15 @@ async fn run_cold_arm(
         Duration::from_secs(10),
     )
     .await?;
+    // Compare actual resolved settings without logging environment values.
+    let placed_source = virtax.machine_get(&input.src.machine_id).await?;
+    let placed_cold = virtax.machine_get(&cold_mch.id).await?;
+    let source_inside = placed_source.inside.context("missing source runtime")?;
+    let cold_inside = placed_cold.inside.context("missing cold runtime")?;
+    if source_inside.environment != cold_inside.environment || source_inside.run != cold_inside.run
+    {
+        bail!("resolved PostgreSQL command or environment differs between source and cold branch");
+    }
     if !shared_buffers_equal(&cold_inspect.shared_buffers, &input.profile.shared_buffers) {
         bail!(
             "cold disk branch shared_buffers ({:?}) does not match source ({:?})",
@@ -3077,6 +3120,68 @@ mod bench_compat_tests {
         assert_eq!(profile.shared_buffers, "1024MB");
         assert_eq!(profile.host_service_endpoint, "http://169.254.169.253:9090");
         assert_eq!(profile.pg_version, "17.2");
+    }
+
+    #[test]
+    fn accepts_resolved_image_but_not_custom_commands_or_pg_overrides() {
+        let src = sample_source();
+        let inspect = sample_inspect("512MB");
+        let mut placed = sample_placed(2, 1536 << 20, "512MB", DEFAULT_HOST_SERVICE_ENDPOINT);
+        placed
+            .inside
+            .as_mut()
+            .unwrap()
+            .run
+            .as_mut()
+            .unwrap()
+            .command = vec!["docker-entrypoint.sh".into()];
+        let env = &mut placed
+            .inside
+            .as_mut()
+            .unwrap()
+            .environment
+            .as_mut()
+            .unwrap()
+            .env;
+        for (key, value) in [
+            ("PG_MAJOR", "17"),
+            ("PG_VERSION", "17.2"),
+            ("LANG", "en_US.utf8"),
+        ] {
+            env.insert(
+                key.into(),
+                EnvValue {
+                    env_value: Some(env_value::EnvValue::Value(value.into())),
+                },
+            );
+        }
+        validate_source_vm_compatibility(&src, &placed, &inspect).unwrap();
+        let mut custom = placed.clone();
+        custom
+            .inside
+            .as_mut()
+            .unwrap()
+            .run
+            .as_mut()
+            .unwrap()
+            .command
+            .push("other".into());
+        assert!(validate_source_vm_compatibility(&src, &custom, &inspect).is_err());
+        placed
+            .inside
+            .as_mut()
+            .unwrap()
+            .environment
+            .as_mut()
+            .unwrap()
+            .env
+            .insert(
+                "PGOPTIONS".into(),
+                EnvValue {
+                    env_value: Some(env_value::EnvValue::Value("-c work_mem=2MB".into())),
+                },
+            );
+        assert!(validate_source_vm_compatibility(&src, &placed, &inspect).is_err());
     }
 
     #[test]

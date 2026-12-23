@@ -52,6 +52,493 @@ use warmbranch_proto::virtax::machine::{
 };
 
 const TUNNEL_CHUNK: usize = 32 * 1024;
+const STOP_REMOVE_RPC_TIMEOUT: Duration = Duration::from_secs(10);
+const WAIT_PHASE_RPC_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[derive(Debug, Clone, Copy)]
+struct CleanupRetryConfig {
+    overall_timeout: Duration,
+    per_rpc_timeout: Duration,
+    initial_poll: Duration,
+    max_poll: Duration,
+}
+
+const STOP_REMOVE_RETRY: CleanupRetryConfig = CleanupRetryConfig {
+    overall_timeout: Duration::from_secs(30),
+    per_rpc_timeout: STOP_REMOVE_RPC_TIMEOUT,
+    initial_poll: Duration::from_millis(50),
+    max_poll: Duration::from_millis(500),
+};
+
+const DISK_REMOVE_RETRY: CleanupRetryConfig = CleanupRetryConfig {
+    overall_timeout: Duration::from_secs(20),
+    per_rpc_timeout: STOP_REMOVE_RPC_TIMEOUT,
+    initial_poll: Duration::from_millis(50),
+    max_poll: Duration::from_millis(500),
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MachineRemoveState {
+    ReadyToRemove,
+    NeedsStop,
+    WaitingToSettle,
+}
+
+fn classify_machine_for_removal(m: &Placed) -> MachineRemoveState {
+    let in_transit = m.moving.is_some() || m.arriving.is_some();
+    if !in_transit
+        && matches!(
+            (m.phase(), m.wanted()),
+            (Phase::Stopped, Phase::Stopped) | (Phase::Hibernated, Phase::Hibernated)
+        )
+    {
+        return MachineRemoveState::ReadyToRemove;
+    }
+    if m.wanted() != Phase::Stopped || m.gently.is_some() {
+        MachineRemoveState::NeedsStop
+    } else {
+        MachineRemoveState::WaitingToSettle
+    }
+}
+
+fn details_contains_ascii(haystack: &[u8], needle: &[u8]) -> bool {
+    !needle.is_empty() && haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+fn format_status(status: &Status) -> String {
+    if status.message().is_empty() {
+        format!("{:?}", status.code())
+    } else {
+        format!("{:?}: {}", status.code(), status.message())
+    }
+}
+
+fn format_placed_summary(m: &Placed) -> String {
+    let mut parts = vec![
+        format!("phase={:?}", m.phase()),
+        format!("wanted={:?}", m.wanted()),
+    ];
+    if let Some(waiting) = &m.waiting {
+        parts.push(format!("waiting={waiting:?}"));
+    }
+    if let Some(moving) = &m.moving {
+        parts.push(format!("moving={moving:?}"));
+    }
+    if let Some(arriving) = &m.arriving {
+        parts.push(format!("arriving_from={:?}", arriving.from));
+    }
+    if let Some(gently) = m.gently {
+        parts.push(format!("gently={gently}s"));
+    }
+    if let Some(off) = &m.called_off {
+        parts.push(format!("called_off={:?}({:?})", off.doing(), off.why));
+    }
+    parts.join(", ")
+}
+
+fn is_retryable_machine_race_status(status: &Status) -> bool {
+    match status.code() {
+        tonic::Code::FailedPrecondition | tonic::Code::Aborted => true,
+        tonic::Code::Unavailable => {
+            let details = status.details();
+            details_contains_ascii(details, b"WrongPhase")
+                || details_contains_ascii(details, b"NotSettled")
+        }
+        _ => false,
+    }
+}
+
+fn is_permanent_disk_precondition(status: &Status) -> bool {
+    let details = status.details();
+    if details_contains_ascii(details, b"DiskFrozen")
+        || details_contains_ascii(details, b"DiskHeld")
+    {
+        return true;
+    }
+    let msg = status.message().to_ascii_lowercase();
+    msg.contains("disk frozen")
+        || msg.contains("is frozen")
+        || msg.contains("held by point")
+        || msg.contains("disk held by")
+}
+
+fn is_retryable_disk_remove_status(status: &Status) -> bool {
+    match status.code() {
+        tonic::Code::FailedPrecondition => !is_permanent_disk_precondition(status),
+        tonic::Code::Aborted => true,
+        tonic::Code::Unavailable => {
+            let details = status.details();
+            if details_contains_ascii(details, b"DiskNotLetGo")
+                || details_contains_ascii(details, b"DiskInUse")
+            {
+                return true;
+            }
+            let msg = status.message().to_ascii_lowercase();
+            msg.contains("not let go")
+                || msg.contains("still has it open")
+                || msg.contains("still open")
+                || msg.contains("in use")
+                || msg.contains("busy")
+                || msg.contains("try again")
+        }
+        _ => false,
+    }
+}
+
+fn stop_remove_timeout_error(
+    machine_id: &str,
+    elapsed: Duration,
+    attempts: u32,
+    last_placed: Option<&Placed>,
+    last_err: Option<&str>,
+) -> anyhow::Error {
+    let state = last_placed.map_or_else(|| "state=unknown".to_owned(), format_placed_summary);
+    let err_detail = last_err.map_or_else(String::new, |e| format!(", last_error={e}"));
+    anyhow!(
+        "timed out after {:.1}s stopping/removing machine {machine_id} (attempts={attempts}, {state}{err_detail}); re-run `warmbranch reconcile` once Virtax finishes transitioning",
+        elapsed.as_secs_f64()
+    )
+}
+
+fn disk_remove_timeout_error(
+    disk_id: &str,
+    elapsed: Duration,
+    attempts: u32,
+    last_err: Option<&str>,
+) -> anyhow::Error {
+    let err_detail = last_err.map_or_else(String::new, |e| format!(", last_error={e}"));
+    anyhow!(
+        "timed out after {:.1}s removing disk {disk_id} (attempts={attempts}{err_detail}); disk may still be held by a releasing worker or active machine",
+        elapsed.as_secs_f64()
+    )
+}
+
+async fn sleep_before_retry(
+    deadline: Instant,
+    poll_delay: &mut Duration,
+    max_poll: Duration,
+) -> bool {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return false;
+    }
+    let wait = (*poll_delay).min(remaining);
+    tokio::time::sleep(wait).await;
+    *poll_delay = poll_delay.saturating_mul(2).min(max_poll);
+    Instant::now() < deadline
+}
+
+trait CleanupRpc {
+    async fn get_machine(
+        &self,
+        machine_id: &str,
+        timeout: Duration,
+    ) -> std::result::Result<Placed, Status>;
+
+    async fn stop_machine(
+        &self,
+        machine_id: &str,
+        force: bool,
+        timeout: Duration,
+    ) -> std::result::Result<(), Status>;
+
+    async fn remove_machine(
+        &self,
+        machine_id: &str,
+        timeout: Duration,
+    ) -> std::result::Result<(), Status>;
+
+    async fn remove_disk(
+        &self,
+        disk_id: &str,
+        timeout: Duration,
+    ) -> std::result::Result<(), Status>;
+}
+
+async fn stop_and_remove_machine_with_config<R: CleanupRpc>(
+    rpc: &R,
+    machine_id: &str,
+    cfg: CleanupRetryConfig,
+) -> Result<()> {
+    let started = Instant::now();
+    let deadline = started + cfg.overall_timeout;
+    let mut poll_delay = cfg.initial_poll;
+    let mut attempts = 0u32;
+    let mut last_placed: Option<Placed> = None;
+    let mut last_err: Option<String> = None;
+    let mut last_stop_state: Option<(Phase, Phase, bool)> = None;
+    let mut immediate_recheck_used = false;
+
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(stop_remove_timeout_error(
+                machine_id,
+                started.elapsed(),
+                attempts,
+                last_placed.as_ref(),
+                last_err.as_deref(),
+            ));
+        }
+
+        attempts += 1;
+        let get_timeout = remaining.min(cfg.per_rpc_timeout);
+        let placed =
+            match tokio::time::timeout(get_timeout, rpc.get_machine(machine_id, get_timeout)).await
+            {
+                Ok(Ok(m)) => m,
+                Ok(Err(s)) if s.code() == tonic::Code::NotFound => return Ok(()),
+                Ok(Err(s)) if s.code() == tonic::Code::DeadlineExceeded => {
+                    last_err = Some(format!("get: {}", format_status(&s)));
+                    if !sleep_before_retry(deadline, &mut poll_delay, cfg.max_poll).await {
+                        return Err(stop_remove_timeout_error(
+                            machine_id,
+                            started.elapsed(),
+                            attempts,
+                            last_placed.as_ref(),
+                            last_err.as_deref(),
+                        ));
+                    }
+                    immediate_recheck_used = false;
+                    continue;
+                }
+                Ok(Err(s)) => {
+                    return Err(anyhow!("get machine {machine_id}: {}", format_status(&s)));
+                }
+                Err(_) => {
+                    last_err = Some(format!(
+                        "get: RPC timed out after {}ms",
+                        get_timeout.as_millis()
+                    ));
+                    if !sleep_before_retry(deadline, &mut poll_delay, cfg.max_poll).await {
+                        return Err(stop_remove_timeout_error(
+                            machine_id,
+                            started.elapsed(),
+                            attempts,
+                            last_placed.as_ref(),
+                            last_err.as_deref(),
+                        ));
+                    }
+                    immediate_recheck_used = false;
+                    continue;
+                }
+            };
+
+        let readiness = classify_machine_for_removal(&placed);
+        let state_key = (placed.phase(), placed.wanted(), placed.gently.is_some());
+        last_placed = Some(placed);
+
+        match readiness {
+            MachineRemoveState::ReadyToRemove => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(stop_remove_timeout_error(
+                        machine_id,
+                        started.elapsed(),
+                        attempts,
+                        last_placed.as_ref(),
+                        last_err.as_deref(),
+                    ));
+                }
+                let remove_timeout = remaining.min(cfg.per_rpc_timeout);
+                match tokio::time::timeout(
+                    remove_timeout,
+                    rpc.remove_machine(machine_id, remove_timeout),
+                )
+                .await
+                {
+                    Ok(Ok(())) => return Ok(()),
+                    Ok(Err(s)) if s.code() == tonic::Code::NotFound => return Ok(()),
+                    Ok(Err(s))
+                        if is_retryable_machine_race_status(&s)
+                            || s.code() == tonic::Code::DeadlineExceeded =>
+                    {
+                        last_err = Some(format!("remove: {}", format_status(&s)));
+                        last_stop_state = None;
+                        if !sleep_before_retry(deadline, &mut poll_delay, cfg.max_poll).await {
+                            return Err(stop_remove_timeout_error(
+                                machine_id,
+                                started.elapsed(),
+                                attempts,
+                                last_placed.as_ref(),
+                                last_err.as_deref(),
+                            ));
+                        }
+                        immediate_recheck_used = false;
+                    }
+                    Ok(Err(s)) => {
+                        return Err(anyhow!(
+                            "remove machine {machine_id}: {}",
+                            format_status(&s)
+                        ));
+                    }
+                    Err(_) => {
+                        last_err = Some(format!(
+                            "remove: RPC timed out after {}ms",
+                            remove_timeout.as_millis()
+                        ));
+                        last_stop_state = None;
+                        if !sleep_before_retry(deadline, &mut poll_delay, cfg.max_poll).await {
+                            return Err(stop_remove_timeout_error(
+                                machine_id,
+                                started.elapsed(),
+                                attempts,
+                                last_placed.as_ref(),
+                                last_err.as_deref(),
+                            ));
+                        }
+                        immediate_recheck_used = false;
+                    }
+                }
+            }
+            MachineRemoveState::NeedsStop => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(stop_remove_timeout_error(
+                        machine_id,
+                        started.elapsed(),
+                        attempts,
+                        last_placed.as_ref(),
+                        last_err.as_deref(),
+                    ));
+                }
+                let stop_timeout = remaining.min(cfg.per_rpc_timeout);
+                match tokio::time::timeout(
+                    stop_timeout,
+                    rpc.stop_machine(machine_id, true, stop_timeout),
+                )
+                .await
+                {
+                    Ok(Ok(())) => {
+                        if last_stop_state != Some(state_key) && !immediate_recheck_used {
+                            last_stop_state = Some(state_key);
+                            immediate_recheck_used = true;
+                            continue;
+                        }
+                        last_stop_state = Some(state_key);
+                        if !sleep_before_retry(deadline, &mut poll_delay, cfg.max_poll).await {
+                            return Err(stop_remove_timeout_error(
+                                machine_id,
+                                started.elapsed(),
+                                attempts,
+                                last_placed.as_ref(),
+                                last_err.as_deref(),
+                            ));
+                        }
+                        immediate_recheck_used = false;
+                    }
+                    Ok(Err(s)) if s.code() == tonic::Code::NotFound => return Ok(()),
+                    Ok(Err(s))
+                        if is_retryable_machine_race_status(&s)
+                            || s.code() == tonic::Code::DeadlineExceeded =>
+                    {
+                        last_err = Some(format!("stop: {}", format_status(&s)));
+                        if !sleep_before_retry(deadline, &mut poll_delay, cfg.max_poll).await {
+                            return Err(stop_remove_timeout_error(
+                                machine_id,
+                                started.elapsed(),
+                                attempts,
+                                last_placed.as_ref(),
+                                last_err.as_deref(),
+                            ));
+                        }
+                        immediate_recheck_used = false;
+                    }
+                    Ok(Err(s)) => {
+                        return Err(anyhow!("stop machine {machine_id}: {}", format_status(&s)));
+                    }
+                    Err(_) => {
+                        last_err = Some(format!(
+                            "stop: RPC timed out after {}ms",
+                            stop_timeout.as_millis()
+                        ));
+                        if !sleep_before_retry(deadline, &mut poll_delay, cfg.max_poll).await {
+                            return Err(stop_remove_timeout_error(
+                                machine_id,
+                                started.elapsed(),
+                                attempts,
+                                last_placed.as_ref(),
+                                last_err.as_deref(),
+                            ));
+                        }
+                        immediate_recheck_used = false;
+                    }
+                }
+            }
+            MachineRemoveState::WaitingToSettle => {
+                if !sleep_before_retry(deadline, &mut poll_delay, cfg.max_poll).await {
+                    return Err(stop_remove_timeout_error(
+                        machine_id,
+                        started.elapsed(),
+                        attempts,
+                        last_placed.as_ref(),
+                        last_err.as_deref(),
+                    ));
+                }
+                immediate_recheck_used = false;
+            }
+        }
+    }
+}
+
+async fn disk_remove_with_config<R: CleanupRpc>(
+    rpc: &R,
+    disk_id: &str,
+    cfg: CleanupRetryConfig,
+) -> Result<()> {
+    let started = Instant::now();
+    let deadline = started + cfg.overall_timeout;
+    let mut poll_delay = cfg.initial_poll;
+    let mut attempts = 0u32;
+    let mut last_err: Option<String> = None;
+
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(disk_remove_timeout_error(
+                disk_id,
+                started.elapsed(),
+                attempts,
+                last_err.as_deref(),
+            ));
+        }
+
+        attempts += 1;
+        let rpc_timeout = remaining.min(cfg.per_rpc_timeout);
+        match tokio::time::timeout(rpc_timeout, rpc.remove_disk(disk_id, rpc_timeout)).await {
+            Ok(Ok(())) => return Ok(()),
+            Ok(Err(s)) if s.code() == tonic::Code::NotFound => return Ok(()),
+            Ok(Err(s))
+                if is_retryable_disk_remove_status(&s)
+                    || s.code() == tonic::Code::DeadlineExceeded =>
+            {
+                last_err = Some(format_status(&s));
+                if !sleep_before_retry(deadline, &mut poll_delay, cfg.max_poll).await {
+                    return Err(disk_remove_timeout_error(
+                        disk_id,
+                        started.elapsed(),
+                        attempts,
+                        last_err.as_deref(),
+                    ));
+                }
+            }
+            Ok(Err(s)) => {
+                return Err(anyhow!("remove disk {disk_id}: {}", format_status(&s)));
+            }
+            Err(_) => {
+                last_err = Some(format!("RPC timed out after {}ms", rpc_timeout.as_millis()));
+                if !sleep_before_retry(deadline, &mut poll_delay, cfg.max_poll).await {
+                    return Err(disk_remove_timeout_error(
+                        disk_id,
+                        started.elapsed(),
+                        attempts,
+                        last_err.as_deref(),
+                    ));
+                }
+            }
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct BearerAuth {
@@ -293,17 +780,7 @@ impl VirtaxClient {
     }
 
     pub async fn disk_remove(&self, disk_id: &str) -> Result<()> {
-        let mut c = self.disk.clone();
-        match c
-            .remove(DiskRemoveRequest {
-                disk: disk_id.to_owned(),
-            })
-            .await
-        {
-            Ok(_) => Ok(()),
-            Err(s) if s.code() == tonic::Code::NotFound => Ok(()),
-            Err(s) => Err(anyhow!("remove disk {disk_id}: {s}")),
-        }
+        disk_remove_with_config(self, disk_id, DISK_REMOVE_RETRY).await
     }
 
     pub async fn list_disks(&self) -> Result<Vec<Disk>> {
@@ -530,23 +1007,24 @@ impl VirtaxClient {
     }
 
     pub async fn machine_stop(&self, machine_id: &str, force: bool) -> Result<()> {
-        let mut c = self.machine.clone();
-        match c
-            .stop(StopRequest {
-                machine: machine_id.to_owned(),
-                force: Some(force),
-                grace: if force { None } else { Some(5) },
-            })
-            .await
+        match tokio::time::timeout(
+            STOP_REMOVE_RPC_TIMEOUT,
+            self.stop_machine(machine_id, force, STOP_REMOVE_RPC_TIMEOUT),
+        )
+        .await
         {
-            Ok(_) => Ok(()),
-            Err(s)
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(s))
                 if s.code() == tonic::Code::NotFound
                     || s.code() == tonic::Code::FailedPrecondition =>
             {
                 Ok(())
             }
-            Err(s) => Err(anyhow!("stop machine {machine_id}: {s}")),
+            Ok(Err(s)) => Err(anyhow!("stop machine {machine_id}: {}", format_status(&s))),
+            Err(_) => Err(anyhow!(
+                "timed out after {}s stopping machine {machine_id}",
+                STOP_REMOVE_RPC_TIMEOUT.as_secs()
+            )),
         }
     }
 
@@ -556,9 +1034,53 @@ impl VirtaxClient {
         target: Phase,
         limit: Duration,
     ) -> Result<Placed> {
-        let deadline = Instant::now() + limit;
+        let started = Instant::now();
+        let deadline = started + limit;
+        let mut last_placed: Option<Placed> = None;
+        let mut last_err: Option<String> = None;
         loop {
-            let m = self.machine_get(machine_id).await?;
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                let state = last_placed
+                    .as_ref()
+                    .map_or_else(|| "state=unknown".to_owned(), format_placed_summary);
+                let err_detail = last_err
+                    .as_deref()
+                    .map_or_else(String::new, |e| format!(", last_error={e}"));
+                bail!(
+                    "timed out after {:.1}s waiting for machine {machine_id} to reach {target:?} ({state}{err_detail})",
+                    started.elapsed().as_secs_f64()
+                );
+            }
+            let rpc_timeout = remaining.min(WAIT_PHASE_RPC_TIMEOUT);
+            let m =
+                match tokio::time::timeout(rpc_timeout, self.get_machine(machine_id, rpc_timeout))
+                    .await
+                {
+                    Ok(Ok(m)) => m,
+                    Ok(Err(s)) if s.code() == tonic::Code::DeadlineExceeded => {
+                        last_err = Some(format_status(&s));
+                        let wait = Duration::from_millis(50)
+                            .min(deadline.saturating_duration_since(Instant::now()));
+                        if !wait.is_zero() {
+                            tokio::time::sleep(wait).await;
+                        }
+                        continue;
+                    }
+                    Ok(Err(s)) => {
+                        return Err(anyhow!("get machine {machine_id}: {}", format_status(&s)));
+                    }
+                    Err(_) => {
+                        last_err =
+                            Some(format!("RPC timed out after {}ms", rpc_timeout.as_millis()));
+                        let wait = Duration::from_millis(50)
+                            .min(deadline.saturating_duration_since(Instant::now()));
+                        if !wait.is_zero() {
+                            tokio::time::sleep(wait).await;
+                        }
+                        continue;
+                    }
+                };
             if m.phase() == target {
                 return Ok(m);
             }
@@ -569,51 +1091,44 @@ impl VirtaxClient {
                     off.why
                 );
             }
-            if Instant::now() >= deadline {
+            last_placed = Some(m);
+            let wait =
+                Duration::from_millis(50).min(deadline.saturating_duration_since(Instant::now()));
+            if wait.is_zero() {
+                let state = last_placed
+                    .as_ref()
+                    .map_or_else(|| "state=unknown".to_owned(), format_placed_summary);
                 bail!(
-                    "timed out waiting for machine {machine_id} to reach {:?} (currently {:?}, wanted {:?}, waiting={:?})",
-                    target,
-                    m.phase(),
-                    m.wanted(),
-                    m.waiting
+                    "timed out after {:.1}s waiting for machine {machine_id} to reach {target:?} ({state})",
+                    started.elapsed().as_secs_f64()
                 );
             }
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            tokio::time::sleep(wait).await;
         }
     }
 
     pub async fn machine_remove(&self, machine_id: &str) -> Result<()> {
-        let mut c = self.machine.clone();
-        match c
-            .remove(MachineRemoveRequest {
-                machine: machine_id.to_owned(),
-            })
-            .await
+        match tokio::time::timeout(
+            STOP_REMOVE_RPC_TIMEOUT,
+            self.remove_machine(machine_id, STOP_REMOVE_RPC_TIMEOUT),
+        )
+        .await
         {
-            Ok(_) => Ok(()),
-            Err(s) if s.code() == tonic::Code::NotFound => Ok(()),
-            Err(s) => Err(anyhow!("remove machine {machine_id}: {s}")),
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(s)) if s.code() == tonic::Code::NotFound => Ok(()),
+            Ok(Err(s)) => Err(anyhow!(
+                "remove machine {machine_id}: {}",
+                format_status(&s)
+            )),
+            Err(_) => Err(anyhow!(
+                "timed out after {}s removing machine {machine_id}",
+                STOP_REMOVE_RPC_TIMEOUT.as_secs()
+            )),
         }
     }
 
     pub async fn stop_and_remove_machine(&self, machine_id: &str) -> Result<()> {
-        let mut c = self.machine.clone();
-        let m = match c
-            .get(MachineGetRequest {
-                machine: machine_id.to_owned(),
-            })
-            .await
-        {
-            Ok(resp) => resp.into_inner(),
-            Err(s) if s.code() == tonic::Code::NotFound => return Ok(()),
-            Err(s) => return Err(anyhow!("get machine {machine_id}: {s}")),
-        };
-        if m.phase() != Phase::Stopped && m.phase() != Phase::Hibernated {
-            self.machine_stop(machine_id, true).await?;
-            self.machine_wait_phase(machine_id, Phase::Stopped, Duration::from_secs(20))
-                .await?;
-        }
-        self.machine_remove(machine_id).await
+        stop_and_remove_machine_with_config(self, machine_id, STOP_REMOVE_RETRY).await
     }
 
     pub async fn machine_capture(
@@ -896,6 +1411,63 @@ impl VirtaxClient {
     }
 }
 
+impl CleanupRpc for VirtaxClient {
+    async fn get_machine(
+        &self,
+        machine_id: &str,
+        timeout: Duration,
+    ) -> std::result::Result<Placed, Status> {
+        let mut c = self.machine.clone();
+        let mut req = Request::new(MachineGetRequest {
+            machine: machine_id.to_owned(),
+        });
+        req.set_timeout(timeout);
+        c.get(req).await.map(tonic::Response::into_inner)
+    }
+
+    async fn stop_machine(
+        &self,
+        machine_id: &str,
+        force: bool,
+        timeout: Duration,
+    ) -> std::result::Result<(), Status> {
+        let mut c = self.machine.clone();
+        let mut req = Request::new(StopRequest {
+            machine: machine_id.to_owned(),
+            force: Some(force),
+            grace: if force { None } else { Some(5) },
+        });
+        req.set_timeout(timeout);
+        c.stop(req).await.map(|_| ())
+    }
+
+    async fn remove_machine(
+        &self,
+        machine_id: &str,
+        timeout: Duration,
+    ) -> std::result::Result<(), Status> {
+        let mut c = self.machine.clone();
+        let mut req = Request::new(MachineRemoveRequest {
+            machine: machine_id.to_owned(),
+        });
+        req.set_timeout(timeout);
+        c.remove(req).await.map(|_| ())
+    }
+
+    async fn remove_disk(
+        &self,
+        disk_id: &str,
+        timeout: Duration,
+    ) -> std::result::Result<(), Status> {
+        let mut c = self.disk.clone();
+        let mut req = Request::new(DiskRemoveRequest {
+            disk: disk_id.to_owned(),
+        });
+        req.set_timeout(timeout);
+        c.remove(req).await.map(|_| ())
+    }
+}
+
 pub fn extract_point_disks(point: &Point) -> Result<(String, String)> {
     let mut boot_disk = None;
     let mut data_disk = None;
@@ -913,8 +1485,127 @@ pub fn extract_point_disks(point: &Point) -> Result<(String, String)> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+
+    use bytes::Bytes;
+    use warmbranch_proto::virtax::cluster::{Arriving, Doing, LastCalledOff};
     use warmbranch_proto::virtax::machine::PointDisk;
+
+    use super::*;
+
+    enum MockStep<T> {
+        Once(std::result::Result<T, Status>),
+        Repeat(fn() -> std::result::Result<T, Status>),
+        Pending,
+    }
+
+    #[derive(Default)]
+    struct MockCleanupRpc {
+        get_steps: Mutex<VecDeque<MockStep<Placed>>>,
+        stop_steps: Mutex<VecDeque<MockStep<()>>>,
+        remove_steps: Mutex<VecDeque<MockStep<()>>>,
+        disk_remove_steps: Mutex<VecDeque<MockStep<()>>>,
+        get_calls: Mutex<Vec<String>>,
+        stop_calls: Mutex<Vec<(String, bool)>>,
+        remove_calls: Mutex<Vec<String>>,
+        disk_remove_calls: Mutex<Vec<String>>,
+    }
+
+    fn pop_step<T>(queue: &Mutex<VecDeque<MockStep<T>>>, label: &str) -> MockStep<T> {
+        let mut q = queue.lock().expect("mock queue mutex poisoned");
+        match q.front() {
+            Some(MockStep::Pending) => MockStep::Pending,
+            Some(MockStep::Repeat(f)) => MockStep::Repeat(*f),
+            Some(MockStep::Once(_)) => q.pop_front().expect("checked front"),
+            None => panic!("unexpected {label} call"),
+        }
+    }
+
+    impl CleanupRpc for MockCleanupRpc {
+        async fn get_machine(
+            &self,
+            machine_id: &str,
+            _timeout: Duration,
+        ) -> std::result::Result<Placed, Status> {
+            self.get_calls
+                .lock()
+                .expect("get_calls poisoned")
+                .push(machine_id.to_owned());
+            match pop_step(&self.get_steps, "get_machine") {
+                MockStep::Once(res) => res,
+                MockStep::Repeat(f) => f(),
+                MockStep::Pending => std::future::pending().await,
+            }
+        }
+
+        async fn stop_machine(
+            &self,
+            machine_id: &str,
+            force: bool,
+            _timeout: Duration,
+        ) -> std::result::Result<(), Status> {
+            self.stop_calls
+                .lock()
+                .expect("stop_calls poisoned")
+                .push((machine_id.to_owned(), force));
+            match pop_step(&self.stop_steps, "stop_machine") {
+                MockStep::Once(res) => res,
+                MockStep::Repeat(f) => f(),
+                MockStep::Pending => std::future::pending().await,
+            }
+        }
+
+        async fn remove_machine(
+            &self,
+            machine_id: &str,
+            _timeout: Duration,
+        ) -> std::result::Result<(), Status> {
+            self.remove_calls
+                .lock()
+                .expect("remove_calls poisoned")
+                .push(machine_id.to_owned());
+            match pop_step(&self.remove_steps, "remove_machine") {
+                MockStep::Once(res) => res,
+                MockStep::Repeat(f) => f(),
+                MockStep::Pending => std::future::pending().await,
+            }
+        }
+
+        async fn remove_disk(
+            &self,
+            disk_id: &str,
+            _timeout: Duration,
+        ) -> std::result::Result<(), Status> {
+            self.disk_remove_calls
+                .lock()
+                .expect("disk_remove_calls poisoned")
+                .push(disk_id.to_owned());
+            match pop_step(&self.disk_remove_steps, "remove_disk") {
+                MockStep::Once(res) => res,
+                MockStep::Repeat(f) => f(),
+                MockStep::Pending => std::future::pending().await,
+            }
+        }
+    }
+
+    fn placed_state(phase: Phase, wanted: Phase) -> Placed {
+        Placed {
+            id: "mch_fork".to_owned(),
+            phase: phase as i32,
+            wanted: wanted as i32,
+            ..Default::default()
+        }
+    }
+
+    fn fast_retry_cfg() -> CleanupRetryConfig {
+        CleanupRetryConfig {
+            overall_timeout: Duration::from_millis(80),
+            per_rpc_timeout: Duration::from_millis(25),
+            initial_poll: Duration::from_millis(1),
+            max_poll: Duration::from_millis(4),
+        }
+    }
 
     #[test]
     fn normalizes_virtax_api_uri() {
@@ -946,5 +1637,419 @@ mod tests {
             extract_point_disks(&p).unwrap(),
             ("dsk_boot".to_owned(), "dsk_data".to_owned())
         );
+    }
+
+    #[test]
+    fn classifies_machine_removal_readiness_from_actual_and_desired_state() {
+        assert_eq!(
+            classify_machine_for_removal(&placed_state(Phase::Stopped, Phase::Stopped)),
+            MachineRemoveState::ReadyToRemove
+        );
+        assert_eq!(
+            classify_machine_for_removal(&placed_state(Phase::Hibernated, Phase::Hibernated)),
+            MachineRemoveState::ReadyToRemove
+        );
+        assert_eq!(
+            classify_machine_for_removal(&placed_state(Phase::Stopped, Phase::Running)),
+            MachineRemoveState::NeedsStop
+        );
+        assert_eq!(
+            classify_machine_for_removal(&placed_state(Phase::Hibernated, Phase::Running)),
+            MachineRemoveState::NeedsStop
+        );
+        assert_eq!(
+            classify_machine_for_removal(&placed_state(Phase::Running, Phase::Running)),
+            MachineRemoveState::NeedsStop
+        );
+        assert_eq!(
+            classify_machine_for_removal(&placed_state(Phase::Paused, Phase::Paused)),
+            MachineRemoveState::NeedsStop
+        );
+        assert_eq!(
+            classify_machine_for_removal(&placed_state(Phase::Running, Phase::Stopped)),
+            MachineRemoveState::WaitingToSettle
+        );
+
+        let mut gentle = placed_state(Phase::Running, Phase::Stopped);
+        gentle.gently = Some(5);
+        assert_eq!(
+            classify_machine_for_removal(&gentle),
+            MachineRemoveState::NeedsStop
+        );
+
+        let mut moving = placed_state(Phase::Stopped, Phase::Stopped);
+        moving.moving = Some("worker-2".to_owned());
+        assert_eq!(
+            classify_machine_for_removal(&moving),
+            MachineRemoveState::WaitingToSettle
+        );
+
+        let mut arriving = placed_state(Phase::Stopped, Phase::Stopped);
+        arriving.arriving = Some(Arriving {
+            from: "worker-1".to_owned(),
+        });
+        assert_eq!(
+            classify_machine_for_removal(&arriving),
+            MachineRemoveState::WaitingToSettle
+        );
+    }
+
+    #[tokio::test]
+    async fn stop_and_remove_stops_when_stopped_but_wanted_running() {
+        let mock = MockCleanupRpc::default();
+        mock.get_steps.lock().unwrap().extend([
+            MockStep::Once(Ok(placed_state(Phase::Stopped, Phase::Running))),
+            MockStep::Once(Ok(placed_state(Phase::Stopped, Phase::Stopped))),
+        ]);
+        mock.stop_steps
+            .lock()
+            .unwrap()
+            .push_back(MockStep::Once(Ok(())));
+        mock.remove_steps
+            .lock()
+            .unwrap()
+            .push_back(MockStep::Once(Ok(())));
+
+        stop_and_remove_machine_with_config(&mock, "mch_fork", fast_retry_cfg())
+            .await
+            .unwrap();
+
+        assert_eq!(mock.get_calls.lock().unwrap().len(), 2);
+        assert_eq!(
+            *mock.stop_calls.lock().unwrap(),
+            vec![("mch_fork".to_owned(), true)]
+        );
+        assert_eq!(
+            *mock.remove_calls.lock().unwrap(),
+            vec!["mch_fork".to_owned()]
+        );
+    }
+
+    #[tokio::test]
+    async fn stop_and_remove_reevaluates_on_remove_race_and_ignores_called_off() {
+        let mock = MockCleanupRpc::default();
+        let mut stopped_with_called_off = placed_state(Phase::Stopped, Phase::Stopped);
+        stopped_with_called_off.called_off = Some(LastCalledOff {
+            doing: Doing::Start as i32,
+            why: "start cancelled during stop".to_owned(),
+            ..Default::default()
+        });
+
+        mock.get_steps.lock().unwrap().extend([
+            MockStep::Once(Ok(placed_state(Phase::Stopped, Phase::Stopped))),
+            MockStep::Once(Ok(placed_state(Phase::Running, Phase::Running))),
+            MockStep::Once(Ok(placed_state(Phase::Running, Phase::Stopped))),
+            MockStep::Once(Ok(stopped_with_called_off)),
+        ]);
+        mock.stop_steps
+            .lock()
+            .unwrap()
+            .push_back(MockStep::Once(Ok(())));
+        mock.remove_steps.lock().unwrap().extend([
+            MockStep::Once(Err(Status::failed_precondition(
+                "wrong phase: machine started",
+            ))),
+            MockStep::Once(Ok(())),
+        ]);
+
+        stop_and_remove_machine_with_config(&mock, "mch_race", fast_retry_cfg())
+            .await
+            .unwrap();
+
+        assert_eq!(mock.get_calls.lock().unwrap().len(), 4);
+        assert_eq!(
+            *mock.stop_calls.lock().unwrap(),
+            vec![("mch_race".to_owned(), true)]
+        );
+        assert_eq!(mock.remove_calls.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn stop_and_remove_retries_transient_stop_precondition_race() {
+        let mock = MockCleanupRpc::default();
+        mock.get_steps.lock().unwrap().extend([
+            MockStep::Once(Ok(placed_state(Phase::Stopped, Phase::Running))),
+            MockStep::Once(Ok(placed_state(Phase::Running, Phase::Running))),
+            MockStep::Once(Ok(placed_state(Phase::Stopped, Phase::Stopped))),
+        ]);
+        mock.stop_steps.lock().unwrap().extend([
+            MockStep::Once(Err(Status::failed_precondition("transient startup race"))),
+            MockStep::Once(Ok(())),
+        ]);
+        mock.remove_steps
+            .lock()
+            .unwrap()
+            .push_back(MockStep::Once(Ok(())));
+
+        stop_and_remove_machine_with_config(&mock, "mch_start_race", fast_retry_cfg())
+            .await
+            .unwrap();
+
+        assert_eq!(mock.stop_calls.lock().unwrap().len(), 2);
+        assert_eq!(mock.remove_calls.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn handles_not_found_safely_at_every_stage() {
+        // NotFound on Get
+        let mock = MockCleanupRpc::default();
+        mock.get_steps
+            .lock()
+            .unwrap()
+            .push_back(MockStep::Once(Err(Status::not_found("gone"))));
+        stop_and_remove_machine_with_config(&mock, "mch_1", fast_retry_cfg())
+            .await
+            .unwrap();
+        assert!(mock.stop_calls.lock().unwrap().is_empty());
+        assert!(mock.remove_calls.lock().unwrap().is_empty());
+
+        // NotFound on Stop
+        let mock = MockCleanupRpc::default();
+        mock.get_steps
+            .lock()
+            .unwrap()
+            .push_back(MockStep::Once(Ok(placed_state(
+                Phase::Stopped,
+                Phase::Running,
+            ))));
+        mock.stop_steps
+            .lock()
+            .unwrap()
+            .push_back(MockStep::Once(Err(Status::not_found("gone during stop"))));
+        stop_and_remove_machine_with_config(&mock, "mch_2", fast_retry_cfg())
+            .await
+            .unwrap();
+        assert!(mock.remove_calls.lock().unwrap().is_empty());
+
+        // NotFound on Machine Remove
+        let mock = MockCleanupRpc::default();
+        mock.get_steps
+            .lock()
+            .unwrap()
+            .push_back(MockStep::Once(Ok(placed_state(
+                Phase::Hibernated,
+                Phase::Hibernated,
+            ))));
+        mock.remove_steps
+            .lock()
+            .unwrap()
+            .push_back(MockStep::Once(Err(Status::not_found("already removed"))));
+        stop_and_remove_machine_with_config(&mock, "mch_3", fast_retry_cfg())
+            .await
+            .unwrap();
+        assert!(mock.stop_calls.lock().unwrap().is_empty());
+
+        // NotFound on Disk Remove
+        let mock = MockCleanupRpc::default();
+        mock.disk_remove_steps
+            .lock()
+            .unwrap()
+            .push_back(MockStep::Once(Err(Status::not_found("no such disk"))));
+        disk_remove_with_config(&mock, "dsk_gone", fast_retry_cfg())
+            .await
+            .unwrap();
+        assert_eq!(mock.disk_remove_calls.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn disk_remove_tolerates_lagging_release_until_cleared_or_gone() {
+        let mock = MockCleanupRpc::default();
+        mock.disk_remove_steps.lock().unwrap().extend([
+            MockStep::Once(Err(Status::with_details(
+                tonic::Code::FailedPrecondition,
+                "worker w1 still holds volume",
+                Bytes::from_static(b"type.googleapis.com/virtax.machine.DiskNotLetGo"),
+            ))),
+            MockStep::Once(Err(Status::failed_precondition("disk still in use"))),
+            MockStep::Once(Err(Status::aborted("concurrent volume drop"))),
+            MockStep::Once(Err(Status::unavailable("worker w1 has not let go"))),
+            MockStep::Once(Ok(())),
+        ]);
+
+        disk_remove_with_config(&mock, "dsk_lag", fast_retry_cfg())
+            .await
+            .unwrap();
+        assert_eq!(mock.disk_remove_calls.lock().unwrap().len(), 5);
+
+        // Lagging release followed by NotFound is also safe.
+        let mock = MockCleanupRpc::default();
+        mock.disk_remove_steps.lock().unwrap().extend([
+            MockStep::Once(Err(Status::failed_precondition("disk not let go"))),
+            MockStep::Once(Err(Status::not_found("already deleted"))),
+        ]);
+        disk_remove_with_config(&mock, "dsk_lag_nf", fast_retry_cfg())
+            .await
+            .unwrap();
+        assert_eq!(mock.disk_remove_calls.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn propagates_real_failures_immediately_without_retrying() {
+        // PermissionDenied on Get
+        let mock = MockCleanupRpc::default();
+        mock.get_steps
+            .lock()
+            .unwrap()
+            .push_back(MockStep::Once(Err(Status::permission_denied("forbidden"))));
+        let err = stop_and_remove_machine_with_config(&mock, "mch_perm", fast_retry_cfg())
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("PermissionDenied"));
+        assert_eq!(mock.get_calls.lock().unwrap().len(), 1);
+
+        // Internal on Stop
+        let mock = MockCleanupRpc::default();
+        mock.get_steps
+            .lock()
+            .unwrap()
+            .push_back(MockStep::Once(Ok(placed_state(
+                Phase::Running,
+                Phase::Running,
+            ))));
+        mock.stop_steps
+            .lock()
+            .unwrap()
+            .push_back(MockStep::Once(Err(Status::internal("control plane bug"))));
+        let err = stop_and_remove_machine_with_config(&mock, "mch_int", fast_retry_cfg())
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("Internal"));
+        assert_eq!(mock.stop_calls.lock().unwrap().len(), 1);
+
+        // InvalidArgument on Remove
+        let mock = MockCleanupRpc::default();
+        mock.get_steps
+            .lock()
+            .unwrap()
+            .push_back(MockStep::Once(Ok(placed_state(
+                Phase::Stopped,
+                Phase::Stopped,
+            ))));
+        mock.remove_steps
+            .lock()
+            .unwrap()
+            .push_back(MockStep::Once(Err(Status::invalid_argument("bad id"))));
+        let err = stop_and_remove_machine_with_config(&mock, "mch_bad", fast_retry_cfg())
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("InvalidArgument"));
+        assert_eq!(mock.remove_calls.lock().unwrap().len(), 1);
+
+        // Permanent disk failures: PermissionDenied, DiskFrozen, DiskHeld, generic Unavailable
+        for status in [
+            Status::permission_denied("no access"),
+            Status::with_details(
+                tonic::Code::FailedPrecondition,
+                "frozen backing disk",
+                Bytes::from_static(b"type.googleapis.com/virtax.machine.DiskFrozen"),
+            ),
+            Status::with_details(
+                tonic::Code::FailedPrecondition,
+                "referenced by point",
+                Bytes::from_static(b"type.googleapis.com/virtax.machine.DiskHeld"),
+            ),
+            Status::unavailable("transport error: connection refused"),
+        ] {
+            let mock = MockCleanupRpc::default();
+            mock.disk_remove_steps
+                .lock()
+                .unwrap()
+                .push_back(MockStep::Once(Err(status)));
+            assert!(
+                disk_remove_with_config(&mock, "dsk_perm", fast_retry_cfg())
+                    .await
+                    .is_err()
+            );
+            assert_eq!(mock.disk_remove_calls.lock().unwrap().len(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn stop_and_remove_bounds_hung_rpc_and_reports_actionable_timeout() {
+        // Unsettled state timeout includes actual/desired phases, waiting reason, and last error.
+        let mock = MockCleanupRpc::default();
+        mock.get_steps
+            .lock()
+            .unwrap()
+            .push_back(MockStep::Repeat(|| {
+                let mut m = placed_state(Phase::Stopped, Phase::Running);
+                m.waiting = Some("worker-1 starting VM".to_owned());
+                Ok(m)
+            }));
+        mock.stop_steps
+            .lock()
+            .unwrap()
+            .push_back(MockStep::Repeat(|| {
+                Err(Status::failed_precondition("wrong phase during start"))
+            }));
+
+        let cfg = CleanupRetryConfig {
+            overall_timeout: Duration::from_millis(35),
+            per_rpc_timeout: Duration::from_millis(15),
+            initial_poll: Duration::from_millis(2),
+            max_poll: Duration::from_millis(5),
+        };
+        let err = stop_and_remove_machine_with_config(&mock, "mch_stuck", cfg)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("mch_stuck"), "err={err}");
+        assert!(err.contains("phase=Stopped"), "err={err}");
+        assert!(err.contains("wanted=Running"), "err={err}");
+        assert!(err.contains("worker-1 starting VM"), "err={err}");
+        assert!(err.contains("FailedPrecondition"), "err={err}");
+
+        // Hung RPC is bounded by per_rpc_timeout and overall_timeout.
+        let mock = MockCleanupRpc::default();
+        mock.get_steps.lock().unwrap().push_back(MockStep::Pending);
+        let t0 = Instant::now();
+        let err = stop_and_remove_machine_with_config(&mock, "mch_hung", cfg)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(t0.elapsed() < Duration::from_secs(1));
+        assert!(err.contains("mch_hung"), "err={err}");
+        assert!(err.contains("timed out"), "err={err}");
+    }
+
+    #[tokio::test]
+    async fn disk_remove_bounds_hung_rpc_and_reports_actionable_timeout() {
+        let cfg = CleanupRetryConfig {
+            overall_timeout: Duration::from_millis(35),
+            per_rpc_timeout: Duration::from_millis(15),
+            initial_poll: Duration::from_millis(2),
+            max_poll: Duration::from_millis(5),
+        };
+
+        // Persistent lagging disk release times out with disk id and last status.
+        let mock = MockCleanupRpc::default();
+        mock.disk_remove_steps
+            .lock()
+            .unwrap()
+            .push_back(MockStep::Repeat(|| {
+                Err(Status::failed_precondition("worker w1 has not let go"))
+            }));
+        let err = disk_remove_with_config(&mock, "dsk_stuck", cfg)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("dsk_stuck"), "err={err}");
+        assert!(err.contains("timed out"), "err={err}");
+        assert!(err.contains("worker w1 has not let go"), "err={err}");
+
+        // Hung disk remove RPC is bounded and returns actionable timeout error.
+        let mock = MockCleanupRpc::default();
+        mock.disk_remove_steps
+            .lock()
+            .unwrap()
+            .push_back(MockStep::Pending);
+        let t0 = Instant::now();
+        let err = disk_remove_with_config(&mock, "dsk_hung", cfg)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(t0.elapsed() < Duration::from_secs(1));
+        assert!(err.contains("dsk_hung"), "err={err}");
+        assert!(err.contains("timed out"), "err={err}");
     }
 }

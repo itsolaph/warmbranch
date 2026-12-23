@@ -166,6 +166,9 @@ enum Command {
         out: PathBuf,
         #[arg(long)]
         independent_first: bool,
+        /// Read fresh Linux memory counters on the sole worker via a trusted, pinned SSH alias.
+        #[arg(long)]
+        worker_ssh: Option<String>,
     },
     /// Show tracked sources, snapshots, branches, open WAL ops, and Virtax cluster totals
     Status,
@@ -445,7 +448,18 @@ async fn main() -> Result<()> {
             branches,
             out,
             independent_first,
-        } => warmbranch::density::run(&virtax, &cfg, branches, &out, independent_first).await?,
+            worker_ssh,
+        } => {
+            warmbranch::density::run(
+                &virtax,
+                &cfg,
+                branches,
+                &out,
+                independent_first,
+                worker_ssh.as_deref(),
+            )
+            .await?
+        }
         Command::Status => {
             let j = Journal::open(&cfg.db_path)?;
             let sources = j.list_sources()?;

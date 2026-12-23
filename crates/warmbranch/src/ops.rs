@@ -991,6 +991,7 @@ pub async fn reconcile(
 ) -> Result<ReconcileReport> {
     let journal = Journal::open(&cfg.db_path)?;
     let ops = journal.list_incomplete_ops()?;
+    let mut failed_cleanup = Vec::new();
 
     // Collect every resource currently referenced by committed entities so we never delete live assets.
     let mut protected_machines = HashSet::new();
@@ -1111,6 +1112,7 @@ pub async fn reconcile(
             } else {
                 let joined = errors.join("; ");
                 journal.update_op(&op.op_id, "RECONCILE_RETRY", &op.resources, Some(&joined))?;
+                failed_cleanup.push(op.op_id.clone());
             }
         }
     }
@@ -1133,6 +1135,12 @@ pub async fn reconcile(
         }
     }
 
+    if !failed_cleanup.is_empty() {
+        bail!(
+            "cleanup incomplete, retry reconcile for operations: {}",
+            failed_cleanup.join(", ")
+        );
+    }
     Ok(report)
 }
 
@@ -2350,8 +2358,14 @@ async fn run_cold_arm(
     )
     .await?;
     // Compare actual resolved settings without logging environment values.
-    let placed_source = virtax.machine_get(&input.src.machine_id).await?;
-    let placed_cold = virtax.machine_get(&cold_mch.id).await?;
+    let (placed_source, placed_cold) = tokio::time::timeout(Duration::from_secs(12), async {
+        tokio::try_join!(
+            virtax.machine_get(&input.src.machine_id),
+            virtax.machine_get(&cold_mch.id)
+        )
+    })
+    .await
+    .context("runtime parity check timed out")??;
     let source_inside = placed_source.inside.context("missing source runtime")?;
     let cold_inside = placed_cold.inside.context("missing cold runtime")?;
     if source_inside.environment != cold_inside.environment || source_inside.run != cold_inside.run

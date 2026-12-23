@@ -37,7 +37,81 @@ fn median3(mut a: [u64; 3]) -> u64 {
 fn delta_bytes(before: u64, after: u64) -> i128 {
     i128::from(after) - i128::from(before)
 }
-async fn pressure(v: &VirtaxClient, count: u32) -> Result<(u64, Value)> {
+fn parse_linux_sample(text: &str, addr: &str, expected_total: u64) -> Result<(u64, Value)> {
+    let mut rows = text.lines();
+    let addr: std::net::IpAddr = addr.parse().context("worker address must be an IP")?;
+    ensure!(
+        rows.next()
+            .context("missing addresses")?
+            .split_whitespace()
+            .any(|s| s.parse::<std::net::IpAddr>().ok() == Some(addr)),
+        "probe is not on the expected worker"
+    );
+    let fields: Vec<_> = rows.collect();
+    let kb = |key: &str| -> Result<u64> {
+        let row = fields
+            .iter()
+            .find_map(|s| s.strip_prefix(key))
+            .context("missing meminfo counter")?;
+        let num = row
+            .trim()
+            .strip_suffix(" kB")
+            .context("bad meminfo units")?
+            .parse::<u64>()?;
+        num.checked_mul(1024).context("meminfo overflow")
+    };
+    let total = kb("MemTotal:")?;
+    let available = kb("MemAvailable:")?;
+    ensure!(
+        total == expected_total && available <= total && total > 0,
+        "worker memory mismatch"
+    );
+    ensure!(
+        kb("SwapTotal:")? == 0,
+        "disable OS swap on the dedicated worker"
+    );
+    Ok((
+        total - available,
+        json!({"total_bytes":total,"available_bytes":available,"swap_total_bytes":0}),
+    ))
+}
+async fn linux_sample(alias: &str, addr: &str, total: u64) -> Result<(u64, Value)> {
+    ensure!(
+        !alias.is_empty()
+            && !alias.starts_with('-')
+            && alias
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b".-_".contains(&c)),
+        "expected a trusted SSH alias"
+    );
+    let out = tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio::process::Command::new("ssh")
+            .args([
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "StrictHostKeyChecking=yes",
+                "-o",
+                "ClearAllForwardings=yes",
+                "-o",
+                "ForwardAgent=no",
+                "--",
+                alias,
+                "hostname -I && cat /proc/meminfo",
+            ])
+            .env_remove("VIRTAX_API_KEY")
+            .env_remove("PGPASSWORD")
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .context("worker probe timed out")??;
+    ensure!(out.status.success(), "worker probe failed");
+    parse_linux_sample(std::str::from_utf8(&out.stdout)?, addr, total)
+}
+async fn pressure(v: &VirtaxClient, count: u32, probe: Option<&str>) -> Result<(u64, Value)> {
+    let mut raw = Vec::new();
     let expected = u64::from(count) * SIZE;
     let mut samples = [0; 3];
     let mut acquired = 0;
@@ -57,16 +131,36 @@ async fn pressure(v: &VirtaxClient, count: u32) -> Result<(u64, Value)> {
         );
         if w.memory_given != Some(expected) {
             acquired = 0;
+            raw.clear();
             continue;
         }
         ensure!(
             w.memory_put_away.context("missing page-out telemetry")? == 0,
             "worker has paged out guest memory"
         );
-        let value = w.memory_in_use.context("missing worker memory metric")?;
+        let (value, detail) = if let Some(alias) = probe {
+            let Some(learner::Kind::Worker(node)) = w.node.as_ref().and_then(|n| n.kind.as_ref())
+            else {
+                anyhow::bail!("missing worker")
+            };
+            linux_sample(
+                alias,
+                &node.at,
+                w.memory_total.context("missing worker size")?,
+            )
+            .await?
+        } else {
+            (
+                w.memory_in_use.context("missing worker memory metric")?,
+                Value::Null,
+            )
+        };
         // Member has no heartbeat sequence. Unchanged values cannot establish freshness.
         if samples[..acquired].contains(&value) {
             continue;
+        }
+        if probe.is_some() {
+            raw.push(detail);
         }
         samples[acquired] = value;
         acquired += 1;
@@ -74,7 +168,7 @@ async fn pressure(v: &VirtaxClient, count: u32) -> Result<(u64, Value)> {
             let used = median3(samples);
             return Ok((
                 used,
-                json!({"memory_given":expected,"memory_in_use_samples":samples,"median_bytes":used}),
+                json!({"memory_given":expected,"memory_in_use_samples":samples,"median_bytes":used,"linux_samples":raw,"memory_put_away":0}),
             ));
         }
     }
@@ -104,6 +198,7 @@ pub async fn run(
     n: u32,
     path: &Path,
     independent_first: bool,
+    probe: Option<&str>,
 ) -> Result<()> {
     ensure!((1..=32).contains(&n), "branches must be between 1 and 32");
     let j = Journal::open(&c.db_path)?;
@@ -128,6 +223,11 @@ pub async fn run(
     ensure!(!password.is_empty(), "empty PGPASSWORD");
     let mut file = std::fs::File::create_new(path)?;
     let mut report = json!({"complete":false,"branches":n,"guest_bytes":SIZE,"scale":SCALE,"samples":[],"metric":"worker MemTotal minus MemAvailable, not a CoW page counter"});
+    report["sampling"] = json!(if probe.is_some() {
+        "linux_meminfo_over_ssh"
+    } else {
+        "cluster_nodes"
+    });
     checkpoint(&mut file, &report)?;
     let prefix = format!("d{}", now_ms());
     let source = format!("{prefix}-src");
@@ -145,7 +245,7 @@ pub async fn run(
         crate::placement::wait_local(v,&snap.snapshot.point_id,&worker).await?;
         report["source_buffers"]=json!(seed.resident_buffers_target);
         for independent in [independent_first,!independent_first] {
-            let (base,baseline)=pressure(v,1).await?;
+            let (base,baseline)=pressure(v,1,probe).await?;
             let arm=if independent {"independent"}else{"fork"};
             let mut minimum=u64::MAX;
             for i in 1..=n {
@@ -164,7 +264,7 @@ pub async fn run(
                 ensure!(buffers==seed.resident_buffers_target,"working sets differ: {buffers} vs {}",seed.resident_buffers_target);
                 minimum=minimum.min(buffers);
                 if i.is_power_of_two() || i==n {
-                    let (used,sample)=pressure(v,i+1).await?;
+                    let (used,sample)=pressure(v,i+1,probe).await?;
                     let machines=v.list_machines().await?;
                     ensure!(machines.len()==(i+1) as usize && machines.iter().all(|m|m.phase()==warmbranch_proto::virtax::machine::Phase::Running),"expected every guest to remain running");
                     let delta=delta_bytes(base,used);
@@ -206,6 +306,27 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn linux_probe_requires_matching_worker_and_no_swap() {
+        let sample =
+            "192.0.2.1 127.0.0.1\nMemTotal:  256 kB\nMemAvailable:  160 kB\nSwapTotal: 0 kB\n";
+        assert_eq!(
+            parse_linux_sample(sample, "192.0.2.1", 256 * 1024)
+                .unwrap()
+                .0,
+            96 * 1024
+        );
+        assert!(parse_linux_sample(sample, "192.0.2.2", 256 * 1024).is_err());
+        assert!(parse_linux_sample(sample, "192.0.2.1", 64).is_err());
+        assert!(
+            parse_linux_sample(
+                &sample.replace("SwapTotal: 0", "SwapTotal: 1"),
+                "192.0.2.1",
+                256 * 1024
+            )
+            .is_err()
+        );
+    }
     #[test]
     fn negative_deltas_are_not_silently_clamped() {
         assert_eq!(delta_bytes(110, 99), -11);

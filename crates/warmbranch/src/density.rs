@@ -110,7 +110,12 @@ async fn linux_sample(alias: &str, addr: &str, total: u64) -> Result<(u64, Value
     ensure!(out.status.success(), "worker probe failed");
     parse_linux_sample(std::str::from_utf8(&out.stdout)?, addr, total)
 }
-async fn pressure(v: &VirtaxClient, count: u32, probe: Option<&str>) -> Result<(u64, Value)> {
+async fn pressure(
+    v: &VirtaxClient,
+    count: u32,
+    probe: Option<&str>,
+    expected_worker: &str,
+) -> Result<(u64, Value)> {
     let mut raw = Vec::new();
     let expected = u64::from(count) * SIZE;
     let mut samples = [0; 3];
@@ -128,6 +133,10 @@ async fn pressure(v: &VirtaxClient, count: u32, probe: Option<&str>) -> Result<(
         ensure!(
             workers.next().is_none() && w.health == 0,
             "use one dedicated healthy worker"
+        );
+        ensure!(
+            matches!(w.node.as_ref().and_then(|node| node.kind.as_ref()),Some(learner::Kind::Worker(found)) if found.name == expected_worker),
+            "worker identity changed during measurement"
         );
         if w.memory_given != Some(expected) {
             acquired = 0;
@@ -245,7 +254,7 @@ pub async fn run(
         crate::placement::wait_local(v,&snap.snapshot.point_id,&worker).await?;
         report["source_buffers"]=json!(seed.resident_buffers_target);
         for independent in [independent_first,!independent_first] {
-            let (base,baseline)=pressure(v,1,probe).await?;
+            let (base,baseline)=pressure(v,1,probe,&worker).await?;
             let arm=if independent {"independent"}else{"fork"};
             let mut minimum=u64::MAX;
             for i in 1..=n {
@@ -264,9 +273,9 @@ pub async fn run(
                 ensure!(buffers==seed.resident_buffers_target,"working sets differ: {buffers} vs {}",seed.resident_buffers_target);
                 minimum=minimum.min(buffers);
                 if i.is_power_of_two() || i==n {
-                    let (used,sample)=pressure(v,i+1,probe).await?;
+                    let (used,sample)=pressure(v,i+1,probe,&worker).await?;
                     let machines=v.list_machines().await?;
-                    ensure!(machines.len()==(i+1) as usize && machines.iter().all(|m|m.phase()==warmbranch_proto::virtax::machine::Phase::Running),"expected every guest to remain running");
+                    ensure!(machines.len()==(i+1) as usize && machines.iter().all(|m|m.phase()==warmbranch_proto::virtax::machine::Phase::Running && m.on.as_deref()==Some(worker.as_str())),"expected every guest running on the source worker");
                     let delta=delta_bytes(base,used);
                     report["samples"].as_array_mut().unwrap().push(json!({"arm":arm,"n":i,"baseline":baseline,"plateau":sample,"delta_bytes":delta,"min_buffers_at_creation":minimum}));
                     checkpoint(&mut file,&report)?;

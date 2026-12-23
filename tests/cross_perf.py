@@ -22,7 +22,7 @@ import sys
 import time
 from typing import Any, Callable, Mapping, Sequence
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 EXPECTED_SCALE = 15
 EXPECTED_ACCOUNTS = EXPECTED_SCALE * 100_000
 WORKERS = ("worker-0", "worker-1")
@@ -31,6 +31,7 @@ PAIR_ORDERS = ("same_first", "opposite_first")
 
 TIMING_SCOPE = {
     "clock": "monotonic_ns",
+    "replication_wait_ms": "after_snapshot_until_both_workers_resident_before_arms",
     "branch_wall_ms": "warmbranch_branch_cli_wall_ms",
     "first_sql_wall_ms": "psql_process_and_first_query_wall_ms",
     "memory_metric": "linux_proc_meminfo_memtotal_minus_memavailable_kib",
@@ -43,6 +44,9 @@ TIMEOUT_BRANCH_S = 420
 TIMEOUT_RM_S = 190
 TIMEOUT_RECONCILE_S = 190
 TIMEOUT_VX_S = 30
+RESIDENCY_TIMEOUT_S = 120
+# Conservative experiment policy, not a minimum required by Virtax.
+MIN_LOCAL_FREE_BYTES = 32 * 1024**3
 TIMEOUT_PSQL_S = 60
 TIMEOUT_SSH_S = 20
 
@@ -130,6 +134,8 @@ _TIMING_SCOPE_KEYS = frozenset(TIMING_SCOPE.keys())
 _PAIR_KEYS = frozenset({"pair", "order", "snapshot", "arms"})
 _SNAPSHOT_KEYS = frozenset({
     "fresh_point_seq",
+    "resident_workers",
+    "replication_wait_ms",
     "wall_ms",
     "prepare_ms",
     "checkpoint_ms",
@@ -272,6 +278,69 @@ def validate_pairs(pairs: int) -> int:
 
 def order_for_pair(pair_index: int) -> str:
     return "same_first" if pair_index % 2 == 1 else "opposite_first"
+
+
+def _check_worker_storage(doc: Any) -> None:
+    """Shared pool allocation does not guarantee room for a local Point copy."""
+    def count(value: Any) -> int:
+        if isinstance(value, str) and re.fullmatch(r"[0-9]{1,20}", value):
+            value = int(value)
+        _require(_is_exact_int(value) and 0 <= value < 2**64,
+                 "invalid worker storage counters", code="worker_storage_invalid")
+        return value
+
+    members = doc.get("members") if isinstance(doc, dict) else None
+    if not isinstance(members, list):
+        raise CrossPerfError("worker_storage_invalid", "no node list")
+    seen = set()
+    for item in members:
+        _require(isinstance(item, dict), "bad member", code="worker_storage_invalid")
+        node = item.get("node", item)
+        _require(isinstance(node, dict), "bad node", code="worker_storage_invalid")
+        worker = node.get("worker", node)
+        if not isinstance(worker, dict) or not ("worker" in node or "memoryGiven" in worker
+                                                or worker.get("name") in WORKERS):
+            continue
+        name = worker.get("name")
+        _require(name in WORKERS and name not in seen,
+                 "unexpected worker set", code="worker_storage_invalid")
+        seen.add(name)
+        # The protobuf Member owns the counters. vx flattens worker identity into it.
+        _require(count(item.get("poolFree")) > 0,
+                 "no shared pool allocation", code="worker_pool_empty")
+        _require(count(item.get("disk")) - count(item.get("diskUsed")) >= MIN_LOCAL_FREE_BYTES,
+                 "insufficient local disk reserve for this experiment", code="worker_disk_reserve")
+    _require(seen == set(WORKERS), "workers missing", code="worker_storage_invalid")
+
+
+def _point_state(doc: Any, point_id: str, source_id: str) -> str:
+    """Return only a safe category. Never persist vendor free text or Point IDs."""
+    points = doc.get("points") if isinstance(doc, dict) else doc
+    _require(isinstance(points, list), "invalid Point inventory", code="point_inventory_invalid")
+    matches = [p for p in points if isinstance(p, dict) and p.get("id") == point_id]
+    _require(len(matches) == 1 and matches[0].get("of") == source_id,
+             "Point identity mismatch", code="point_identity_mismatch")
+    point = matches[0]
+    pin = point.get("pinned")
+    _require(point.get("ready") is True and not point.get("failed") and not point.get("doubtful")
+             and isinstance(pin, dict), "Point is not ready and pinned", code="point_not_usable")
+    workers, on, targets = pin.get("workers"), pin.get("on", []), pin.get("to", [])
+    _require(_is_exact_int(workers) and workers == len(WORKERS)
+             and isinstance(targets, list) and (not targets or _both_workers(targets))
+             and isinstance(on, list) and all(w in WORKERS for w in on) and len(set(on)) == len(on),
+             "Point target or replica mismatch", code="point_worker_mismatch")
+    if len(on) == len(WORKERS):
+        return "ready"
+    waiting = pin.get("waiting")
+    if isinstance(waiting, str):
+        text = waiting.lower()
+        if "own disk" in text and ("no room" in text or "short of" in text):
+            return "disk_shortage"
+    return "pending"
+
+
+def _both_workers(names: list[Any]) -> bool:
+    return len(names) == len(WORKERS) and all(w in names for w in WORKERS)
 
 
 def placements_for_order(order: str) -> tuple[str, str]:
@@ -736,6 +805,10 @@ def verify_report(doc: Any) -> dict[str, Any]:
             f"fresh_point_seq invalid at pair {idx}",
         )
         seen_point_seqs.add(seq)
+        _vrequire(snap["resident_workers"] == list(WORKERS), f"Point residency mismatch at pair {idx}")
+        _vrequire(_is_finite_number(snap["replication_wait_ms"])
+                  and 0 < snap["replication_wait_ms"] <= RESIDENCY_TIMEOUT_S * 1000,
+                  f"invalid replication wait at pair {idx}")
         _vrequire(
             _is_finite_number(snap["wall_ms"]) and snap["wall_ms"] > 0,
             f"snapshot wall_ms invalid at pair {idx}",
@@ -982,7 +1055,7 @@ def _arm_write_marker(base_balance: int, pair_index: int, placement: str) -> int
 def _default_exec_proc(
     argv: Sequence[str],
     env: Mapping[str, str],
-    timeout_s: int,
+    timeout_s: float,
 ) -> tuple[int, str, str]:
     result = sp.run(
         list(argv),
@@ -1005,8 +1078,9 @@ class CrossPerfRunner:
         pairs: int,
         *,
         env: Mapping[str, str] | None = None,
-        exec_proc: Callable[[Sequence[str], Mapping[str, str], int], tuple[int, str, str]] = _default_exec_proc,
+        exec_proc: Callable[[Sequence[str], Mapping[str, str], float], tuple[int, str, str]] = _default_exec_proc,
         clock_ns: Callable[[], int] = time.monotonic_ns,
+        sleep: Callable[[float], None] = time.sleep,
         run_tag: str | None = None,
     ) -> None:
         self.binary = binary
@@ -1015,6 +1089,7 @@ class CrossPerfRunner:
         self.env = dict(os.environ if env is None else env)
         self.exec_proc = exec_proc
         self.clock_ns = clock_ns
+        self.sleep = sleep
         self.run_tag = run_tag if run_tag is not None else str(time.time_ns() % 10**12)
 
         self.psql_bin = self.env.get("PSQL") or "psql"
@@ -1044,7 +1119,7 @@ class CrossPerfRunner:
         argv: Sequence[str],
         *,
         env: Mapping[str, str],
-        timeout_s: int,
+        timeout_s: float,
         label: str,
     ) -> str:
         try:
@@ -1074,7 +1149,7 @@ class CrossPerfRunner:
         env.pop("VIRTAX_API_KEY", None)
         return env
 
-    def _wb_json(self, args: Sequence[str], *, timeout_s: int, label: str) -> dict[str, Any]:
+    def _wb_json(self, args: Sequence[str], *, timeout_s: float, label: str) -> dict[str, Any]:
         stdout = self._run_sanitized(
             [self.binary, *args, "--json"],
             env=self._wb_env(),
@@ -1099,6 +1174,33 @@ class CrossPerfRunner:
         )
         t1 = self.clock_ns()
         return _elapsed_ms(t0, t1, label)
+
+    def _inventory(self, kind: str, timeout: float) -> Any:
+        text = self._run_sanitized([self.vx_bin, kind, "list", "--json"], env=self._vx_env(),
+                                   timeout_s=timeout, label=f"vx_{kind}_list")
+        try:
+            return json.loads(text, parse_constant=_reject_nonfinite_constant)
+        except (json.JSONDecodeError, VerificationError):
+            raise CrossPerfError("inventory_bad_json", "invalid inventory JSON") from None
+
+    def _wait_for_replicas(self, point_id: str, source_id: str) -> float:
+        start = self.clock_ns()
+        deadline = start + RESIDENCY_TIMEOUT_S * 10**9
+        state = "pending"
+        while True:
+            left = (deadline - self.clock_ns()) / 10**9
+            if left <= 0:
+                break
+            data = self._inventory("point", min(TIMEOUT_VX_S, left))
+            state = _point_state(data, point_id, source_id)
+            now = self.clock_ns()
+            if now > deadline:
+                break
+            if state == "ready":
+                return _elapsed_ms(start, now, "point_residency")
+            self.sleep(min(1.0, (deadline - now) / 10**9))
+        reason = "point_disk_shortage" if state == "disk_shortage" else "point_residency_timeout"
+        raise CrossPerfError(reason, f"{reason}: both Point copies were not observed within the deadline")
 
     def _vx_machines(self) -> dict[str, dict[str, Any]]:
         stdout = self._run_sanitized(
@@ -1732,7 +1834,9 @@ class CrossPerfRunner:
             src_name = pre["src"]["name"]
             src_pm = pre["src"]["postmaster_start_time"]
 
+            seen_points: set[str] = set()
             for pair_index in range(1, self.pairs + 1):
+                _check_worker_storage(self._inventory("node", TIMEOUT_VX_S))
                 order = order_for_pair(pair_index)
                 snap_name = f"cp-{self.run_tag}-p{pair_index:02d}-snap"
                 self.owned_snapshots.append(snap_name)
@@ -1759,9 +1863,10 @@ class CrossPerfRunner:
                 snap_wall_ms = _elapsed_ms(t_s0, t_s1, "wb_snapshot")
 
                 snap_rec = snap_rep.get("snapshot")
+                if not isinstance(snap_rec, dict):
+                    raise CrossPerfError("snapshot_invalid", "missing snapshot record")
                 _require(
-                    isinstance(snap_rec, dict)
-                    and snap_rec.get("pinned") is True
+                    snap_rec.get("pinned") is True
                     and snap_rec.get("postmaster_start_time") == src_pm
                     and _is_exact_int(snap_rec.get("resident_buffers_target"))
                     and snap_rec["resident_buffers_target"] >= pre["working_pages"],
@@ -1778,6 +1883,12 @@ class CrossPerfRunner:
                     )
                     snap_timings[tkey] = val
 
+                point_id = snap_rec.get("point_id")
+                _require(isinstance(point_id, str) and bool(point_id) and point_id not in seen_points
+                         and snap_rec.get("name") == snap_name and snap_rec.get("source_name") == src_name,
+                         "expected a fresh Point from the primary", code="point_identity_mismatch")
+                seen_points.add(point_id)
+                replication_ms = self._wait_for_replicas(point_id, pre["src"]["machine_id"])
                 arm_results: list[dict[str, Any]] = []
                 for arm_index, placement in enumerate(placements_for_order(order)):
                     arm_results.append(
@@ -1811,6 +1922,8 @@ class CrossPerfRunner:
                     "order": order,
                     "snapshot": {
                         "fresh_point_seq": pair_index,
+                        "resident_workers": list(WORKERS),
+                        "replication_wait_ms": replication_ms,
                         "wall_ms": snap_wall_ms,
                         "prepare_ms": snap_timings["prepare_ms"],
                         "checkpoint_ms": snap_timings["checkpoint_ms"],

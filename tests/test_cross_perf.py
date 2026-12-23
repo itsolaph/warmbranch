@@ -5,6 +5,7 @@ import copy
 import io
 import json
 from pathlib import Path
+from typing import Mapping, Sequence
 import subprocess as sp
 import sys
 import tempfile
@@ -137,8 +138,9 @@ class FakeCluster:
         }
 
     def exec_proc(
-        self, argv: list[str], env: dict[str, str], timeout_s: int
+        self, argv: Sequence[str], env: Mapping[str, str], timeout_s: float
     ) -> tuple[int, str, str]:
+        argv, env = list(argv), dict(env)
         self.calls.append((list(argv), dict(env)))
         exe = argv[0]
         if exe == "/opt/private/bin/warmbranch":
@@ -169,7 +171,7 @@ class FakeCluster:
         }
 
     def _handle_wb(
-        self, args: list[str], _env: dict[str, str], timeout_s: int
+        self, args: list[str], _env: dict[str, str], timeout_s: float
     ) -> tuple[int, str, str]:
         sub = args[0]
         if sub == "status":
@@ -415,6 +417,17 @@ class FakeCluster:
         return 1, "", "unsupported subcommand"
 
     def _handle_vx(self, args: list[str]) -> tuple[int, str, str]:
+        if args == ["node", "list", "--json"]:
+            return 0, json.dumps({"members": [
+                {"name": w, "disk": str(80 << 30), "diskUsed": str(17 << 30), "poolFree": "65536"}
+                for w in cross_perf.WORKERS
+            ]}), ""
+        if args == ["point", "list", "--json"]:
+            return 0, json.dumps({"points": [
+                {"id": s["point_id"], "of": self.src_mid, "ready": True,
+                 "pinned": {"workers": 2, "on": list(cross_perf.WORKERS)}}
+                for s in self.snapshots.values()
+            ]}), ""
         if args == ["machine", "list", "--json"]:
             items = list(self.vx_machines.values())
             payload: object = {"machines": items} if self.vx_as_object else items

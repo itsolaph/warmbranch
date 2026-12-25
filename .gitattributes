@@ -1,0 +1,4 @@
+# Offline evidence verification hashes the original collector and record bytes.
+tests/write_pressure.py text eol=lf
+tests/cross_perf.py text eol=lf
+benchmarks/scale/*.json -text

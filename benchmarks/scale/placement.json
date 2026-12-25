@@ -1,0 +1,1171 @@
+{
+  "schema_version": 2,
+  "complete": true,
+  "incomplete_reason": null,
+  "requested_pairs": 6,
+  "completed_pairs": 6,
+  "workload": {
+    "scale": 15,
+    "accounts_count": 1500000,
+    "branches_count": 15,
+    "working_pages": 28707,
+    "source_resident_buffers_target": 28717
+  },
+  "topology": {
+    "workers": [
+      "worker-0",
+      "worker-1"
+    ],
+    "source_worker": "worker-0",
+    "opposite_worker": "worker-1"
+  },
+  "timing_scope": {
+    "clock": "monotonic_ns",
+    "replication_wait_ms": "after_snapshot_until_both_workers_resident_before_arms",
+    "branch_wall_ms": "warmbranch_branch_cli_wall_ms",
+    "first_sql_wall_ms": "psql_process_and_first_query_wall_ms",
+    "memory_metric": "linux_proc_meminfo_memtotal_minus_memavailable_kib"
+  },
+  "pairs": [
+    {
+      "pair": 1,
+      "order": "same_first",
+      "snapshot": {
+        "fresh_point_seq": 1,
+        "resident_workers": [
+          "worker-0",
+          "worker-1"
+        ],
+        "replication_wait_ms": 43516.27835,
+        "wall_ms": 8608.820206,
+        "prepare_ms": 205,
+        "checkpoint_ms": 27,
+        "capture_ms": 8375,
+        "pin_ms": 7,
+        "total_ms": 8601,
+        "pinned": true,
+        "resident_buffers_target": 28717,
+        "postmaster_matches_source": true
+      },
+      "arms": [
+        {
+          "arm_index": 0,
+          "placement": "same",
+          "requested_worker": "worker-0",
+          "source_worker": "worker-0",
+          "child_worker": "worker-0",
+          "distinct_workers": 1,
+          "placement_verified": true,
+          "source_running": true,
+          "child_running": true,
+          "cluster_running_machines": 2,
+          "machine_ids_distinct": true,
+          "whois_verified": true,
+          "postmaster_preserved": true,
+          "writable": true,
+          "resident_buffers_target": 28717,
+          "terminated_stale_backends": 0,
+          "branch_wall_ms": 967.197795,
+          "branch_timings_ms": {
+            "after_sql_ms": 377,
+            "total_ms": 960,
+            "disk_copy_ms": 23,
+            "verify_ms": 368,
+            "copy_to_sql_ms": 568,
+            "pin_wait_ms": 7,
+            "machine_create_ms": 511
+          },
+          "first_sql": {
+            "wall_ms": 886.894286,
+            "pg_execution_ms": 503.514,
+            "shared_hit": 20003,
+            "shared_read": 0,
+            "plan_verified": true
+          },
+          "isolation": {
+            "write_marker": 10011,
+            "child_readback_matched": true,
+            "source_unchanged": true
+          },
+          "memory_kib": {
+            "worker-0": {
+              "before": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 5812816,
+                "used_kib": 2310920
+              },
+              "alive": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 5784848,
+                "used_kib": 2338888
+              },
+              "delta_used_kib": 27968
+            },
+            "worker-1": {
+              "before": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 7152408,
+                "used_kib": 971328
+              },
+              "alive": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 7165224,
+                "used_kib": 958512
+              },
+              "delta_used_kib": -12816
+            }
+          },
+          "remove_wall_ms": 218.633934,
+          "post_remove_verified": true
+        },
+        {
+          "arm_index": 1,
+          "placement": "opposite",
+          "requested_worker": "worker-1",
+          "source_worker": "worker-0",
+          "child_worker": "worker-1",
+          "distinct_workers": 2,
+          "placement_verified": true,
+          "source_running": true,
+          "child_running": true,
+          "cluster_running_machines": 2,
+          "machine_ids_distinct": true,
+          "whois_verified": true,
+          "postmaster_preserved": true,
+          "writable": true,
+          "resident_buffers_target": 28717,
+          "terminated_stale_backends": 0,
+          "branch_wall_ms": 2200.011111,
+          "branch_timings_ms": {
+            "after_sql_ms": 350,
+            "total_ms": 2192,
+            "disk_copy_ms": 15,
+            "verify_ms": 345,
+            "copy_to_sql_ms": 1822,
+            "pin_wait_ms": 11,
+            "machine_create_ms": 1775
+          },
+          "first_sql": {
+            "wall_ms": 815.816641,
+            "pg_execution_ms": 470.657,
+            "shared_hit": 20003,
+            "shared_read": 0,
+            "plan_verified": true
+          },
+          "isolation": {
+            "write_marker": 10012,
+            "child_readback_matched": true,
+            "source_unchanged": true
+          },
+          "memory_kib": {
+            "worker-0": {
+              "before": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 5830044,
+                "used_kib": 2293692
+              },
+              "alive": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 5835744,
+                "used_kib": 2287992
+              },
+              "delta_used_kib": -5700
+            },
+            "worker-1": {
+              "before": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 7166320,
+                "used_kib": 957416
+              },
+              "alive": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 5828152,
+                "used_kib": 2295584
+              },
+              "delta_used_kib": 1338168
+            }
+          },
+          "remove_wall_ms": 431.791609,
+          "post_remove_verified": true
+        }
+      ]
+    },
+    {
+      "pair": 2,
+      "order": "opposite_first",
+      "snapshot": {
+        "fresh_point_seq": 2,
+        "resident_workers": [
+          "worker-0",
+          "worker-1"
+        ],
+        "replication_wait_ms": 26779.736449,
+        "wall_ms": 866.872792,
+        "prepare_ms": 421,
+        "checkpoint_ms": 42,
+        "capture_ms": 409,
+        "pin_ms": 8,
+        "total_ms": 860,
+        "pinned": true,
+        "resident_buffers_target": 28717,
+        "postmaster_matches_source": true
+      },
+      "arms": [
+        {
+          "arm_index": 0,
+          "placement": "opposite",
+          "requested_worker": "worker-1",
+          "source_worker": "worker-0",
+          "child_worker": "worker-1",
+          "distinct_workers": 2,
+          "placement_verified": true,
+          "source_running": true,
+          "child_running": true,
+          "cluster_running_machines": 2,
+          "machine_ids_distinct": true,
+          "whois_verified": true,
+          "postmaster_preserved": true,
+          "writable": true,
+          "resident_buffers_target": 28717,
+          "terminated_stale_backends": 0,
+          "branch_wall_ms": 1568.237487,
+          "branch_timings_ms": {
+            "after_sql_ms": 348,
+            "total_ms": 1562,
+            "disk_copy_ms": 15,
+            "verify_ms": 343,
+            "copy_to_sql_ms": 1190,
+            "pin_wait_ms": 11,
+            "machine_create_ms": 1134
+          },
+          "first_sql": {
+            "wall_ms": 939.515931,
+            "pg_execution_ms": 491.546,
+            "shared_hit": 20003,
+            "shared_read": 0,
+            "plan_verified": true
+          },
+          "isolation": {
+            "write_marker": 10022,
+            "child_readback_matched": true,
+            "source_unchanged": true
+          },
+          "memory_kib": {
+            "worker-0": {
+              "before": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 5790216,
+                "used_kib": 2333520
+              },
+              "alive": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 5787112,
+                "used_kib": 2336624
+              },
+              "delta_used_kib": 3104
+            },
+            "worker-1": {
+              "before": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 6829488,
+                "used_kib": 1294248
+              },
+              "alive": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 5755908,
+                "used_kib": 2367828
+              },
+              "delta_used_kib": 1073580
+            }
+          },
+          "remove_wall_ms": 425.950956,
+          "post_remove_verified": true
+        },
+        {
+          "arm_index": 1,
+          "placement": "same",
+          "requested_worker": "worker-0",
+          "source_worker": "worker-0",
+          "child_worker": "worker-0",
+          "distinct_workers": 1,
+          "placement_verified": true,
+          "source_running": true,
+          "child_running": true,
+          "cluster_running_machines": 2,
+          "machine_ids_distinct": true,
+          "whois_verified": true,
+          "postmaster_preserved": true,
+          "writable": true,
+          "resident_buffers_target": 28717,
+          "terminated_stale_backends": 0,
+          "branch_wall_ms": 985.957158,
+          "branch_timings_ms": {
+            "after_sql_ms": 400,
+            "total_ms": 978,
+            "disk_copy_ms": 13,
+            "verify_ms": 394,
+            "copy_to_sql_ms": 564,
+            "pin_wait_ms": 6,
+            "machine_create_ms": 511
+          },
+          "first_sql": {
+            "wall_ms": 817.893697,
+            "pg_execution_ms": 505.996,
+            "shared_hit": 20003,
+            "shared_read": 0,
+            "plan_verified": true
+          },
+          "isolation": {
+            "write_marker": 10021,
+            "child_readback_matched": true,
+            "source_unchanged": true
+          },
+          "memory_kib": {
+            "worker-0": {
+              "before": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 5784372,
+                "used_kib": 2339364
+              },
+              "alive": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 5743724,
+                "used_kib": 2380012
+              },
+              "delta_used_kib": 40648
+            },
+            "worker-1": {
+              "before": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 6719824,
+                "used_kib": 1403912
+              },
+              "alive": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 6744796,
+                "used_kib": 1378940
+              },
+              "delta_used_kib": -24972
+            }
+          },
+          "remove_wall_ms": 416.496239,
+          "post_remove_verified": true
+        }
+      ]
+    },
+    {
+      "pair": 3,
+      "order": "same_first",
+      "snapshot": {
+        "fresh_point_seq": 3,
+        "resident_workers": [
+          "worker-0",
+          "worker-1"
+        ],
+        "replication_wait_ms": 28324.502205,
+        "wall_ms": 998.308318,
+        "prepare_ms": 581,
+        "checkpoint_ms": 33,
+        "capture_ms": 392,
+        "pin_ms": 8,
+        "total_ms": 992,
+        "pinned": true,
+        "resident_buffers_target": 28717,
+        "postmaster_matches_source": true
+      },
+      "arms": [
+        {
+          "arm_index": 0,
+          "placement": "same",
+          "requested_worker": "worker-0",
+          "source_worker": "worker-0",
+          "child_worker": "worker-0",
+          "distinct_workers": 1,
+          "placement_verified": true,
+          "source_running": true,
+          "child_running": true,
+          "cluster_running_machines": 2,
+          "machine_ids_distinct": true,
+          "whois_verified": true,
+          "postmaster_preserved": true,
+          "writable": true,
+          "resident_buffers_target": 28717,
+          "terminated_stale_backends": 0,
+          "branch_wall_ms": 1007.839826,
+          "branch_timings_ms": {
+            "after_sql_ms": 401,
+            "total_ms": 1001,
+            "disk_copy_ms": 15,
+            "verify_ms": 396,
+            "copy_to_sql_ms": 581,
+            "pin_wait_ms": 6,
+            "machine_create_ms": 521
+          },
+          "first_sql": {
+            "wall_ms": 881.721569,
+            "pg_execution_ms": 503.937,
+            "shared_hit": 20003,
+            "shared_read": 0,
+            "plan_verified": true
+          },
+          "isolation": {
+            "write_marker": 10031,
+            "child_readback_matched": true,
+            "source_unchanged": true
+          },
+          "memory_kib": {
+            "worker-0": {
+              "before": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 5682916,
+                "used_kib": 2440820
+              },
+              "alive": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 5629136,
+                "used_kib": 2494600
+              },
+              "delta_used_kib": 53780
+            },
+            "worker-1": {
+              "before": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 6805832,
+                "used_kib": 1317904
+              },
+              "alive": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 6820244,
+                "used_kib": 1303492
+              },
+              "delta_used_kib": -14412
+            }
+          },
+          "remove_wall_ms": 219.54853,
+          "post_remove_verified": true
+        },
+        {
+          "arm_index": 1,
+          "placement": "opposite",
+          "requested_worker": "worker-1",
+          "source_worker": "worker-0",
+          "child_worker": "worker-1",
+          "distinct_workers": 2,
+          "placement_verified": true,
+          "source_running": true,
+          "child_running": true,
+          "cluster_running_machines": 2,
+          "machine_ids_distinct": true,
+          "whois_verified": true,
+          "postmaster_preserved": true,
+          "writable": true,
+          "resident_buffers_target": 28717,
+          "terminated_stale_backends": 0,
+          "branch_wall_ms": 1541.456419,
+          "branch_timings_ms": {
+            "after_sql_ms": 345,
+            "total_ms": 1532,
+            "disk_copy_ms": 17,
+            "verify_ms": 340,
+            "copy_to_sql_ms": 1172,
+            "pin_wait_ms": 8,
+            "machine_create_ms": 1119
+          },
+          "first_sql": {
+            "wall_ms": 835.718442,
+            "pg_execution_ms": 486.868,
+            "shared_hit": 20003,
+            "shared_read": 0,
+            "plan_verified": true
+          },
+          "isolation": {
+            "write_marker": 10032,
+            "child_readback_matched": true,
+            "source_unchanged": true
+          },
+          "memory_kib": {
+            "worker-0": {
+              "before": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 5672032,
+                "used_kib": 2451704
+              },
+              "alive": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 5688364,
+                "used_kib": 2435372
+              },
+              "delta_used_kib": -16332
+            },
+            "worker-1": {
+              "before": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 6828308,
+                "used_kib": 1295428
+              },
+              "alive": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 5699548,
+                "used_kib": 2424188
+              },
+              "delta_used_kib": 1128760
+            }
+          },
+          "remove_wall_ms": 454.27729,
+          "post_remove_verified": true
+        }
+      ]
+    },
+    {
+      "pair": 4,
+      "order": "opposite_first",
+      "snapshot": {
+        "fresh_point_seq": 4,
+        "resident_workers": [
+          "worker-0",
+          "worker-1"
+        ],
+        "replication_wait_ms": 27259.506196,
+        "wall_ms": 966.082221,
+        "prepare_ms": 547,
+        "checkpoint_ms": 37,
+        "capture_ms": 380,
+        "pin_ms": 12,
+        "total_ms": 956,
+        "pinned": true,
+        "resident_buffers_target": 28717,
+        "postmaster_matches_source": true
+      },
+      "arms": [
+        {
+          "arm_index": 0,
+          "placement": "opposite",
+          "requested_worker": "worker-1",
+          "source_worker": "worker-0",
+          "child_worker": "worker-1",
+          "distinct_workers": 2,
+          "placement_verified": true,
+          "source_running": true,
+          "child_running": true,
+          "cluster_running_machines": 2,
+          "machine_ids_distinct": true,
+          "whois_verified": true,
+          "postmaster_preserved": true,
+          "writable": true,
+          "resident_buffers_target": 28717,
+          "terminated_stale_backends": 0,
+          "branch_wall_ms": 1595.909206,
+          "branch_timings_ms": {
+            "after_sql_ms": 337,
+            "total_ms": 1576,
+            "disk_copy_ms": 12,
+            "verify_ms": 332,
+            "copy_to_sql_ms": 1213,
+            "pin_wait_ms": 5,
+            "machine_create_ms": 1162
+          },
+          "first_sql": {
+            "wall_ms": 898.314297,
+            "pg_execution_ms": 503.78,
+            "shared_hit": 20003,
+            "shared_read": 0,
+            "plan_verified": true
+          },
+          "isolation": {
+            "write_marker": 10042,
+            "child_readback_matched": true,
+            "source_unchanged": true
+          },
+          "memory_kib": {
+            "worker-0": {
+              "before": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 5616632,
+                "used_kib": 2507104
+              },
+              "alive": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 5613136,
+                "used_kib": 2510600
+              },
+              "delta_used_kib": 3496
+            },
+            "worker-1": {
+              "before": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 6822504,
+                "used_kib": 1301232
+              },
+              "alive": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 5673388,
+                "used_kib": 2450348
+              },
+              "delta_used_kib": 1149116
+            }
+          },
+          "remove_wall_ms": 420.635854,
+          "post_remove_verified": true
+        },
+        {
+          "arm_index": 1,
+          "placement": "same",
+          "requested_worker": "worker-0",
+          "source_worker": "worker-0",
+          "child_worker": "worker-0",
+          "distinct_workers": 1,
+          "placement_verified": true,
+          "source_running": true,
+          "child_running": true,
+          "cluster_running_machines": 2,
+          "machine_ids_distinct": true,
+          "whois_verified": true,
+          "postmaster_preserved": true,
+          "writable": true,
+          "resident_buffers_target": 28717,
+          "terminated_stale_backends": 0,
+          "branch_wall_ms": 968.995459,
+          "branch_timings_ms": {
+            "after_sql_ms": 364,
+            "total_ms": 954,
+            "disk_copy_ms": 11,
+            "verify_ms": 359,
+            "copy_to_sql_ms": 573,
+            "pin_wait_ms": 7,
+            "machine_create_ms": 519
+          },
+          "first_sql": {
+            "wall_ms": 834.199926,
+            "pg_execution_ms": 501.803,
+            "shared_hit": 20003,
+            "shared_read": 0,
+            "plan_verified": true
+          },
+          "isolation": {
+            "write_marker": 10041,
+            "child_readback_matched": true,
+            "source_unchanged": true
+          },
+          "memory_kib": {
+            "worker-0": {
+              "before": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 5613272,
+                "used_kib": 2510464
+              },
+              "alive": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 5572292,
+                "used_kib": 2551444
+              },
+              "delta_used_kib": 40980
+            },
+            "worker-1": {
+              "before": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 6633968,
+                "used_kib": 1489768
+              },
+              "alive": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 6714280,
+                "used_kib": 1409456
+              },
+              "delta_used_kib": -80312
+            }
+          },
+          "remove_wall_ms": 236.836742,
+          "post_remove_verified": true
+        }
+      ]
+    },
+    {
+      "pair": 5,
+      "order": "same_first",
+      "snapshot": {
+        "fresh_point_seq": 5,
+        "resident_workers": [
+          "worker-0",
+          "worker-1"
+        ],
+        "replication_wait_ms": 28217.847077,
+        "wall_ms": 772.818714,
+        "prepare_ms": 433,
+        "checkpoint_ms": 26,
+        "capture_ms": 310,
+        "pin_ms": 8,
+        "total_ms": 761,
+        "pinned": true,
+        "resident_buffers_target": 28717,
+        "postmaster_matches_source": true
+      },
+      "arms": [
+        {
+          "arm_index": 0,
+          "placement": "same",
+          "requested_worker": "worker-0",
+          "source_worker": "worker-0",
+          "child_worker": "worker-0",
+          "distinct_workers": 1,
+          "placement_verified": true,
+          "source_running": true,
+          "child_running": true,
+          "cluster_running_machines": 2,
+          "machine_ids_distinct": true,
+          "whois_verified": true,
+          "postmaster_preserved": true,
+          "writable": true,
+          "resident_buffers_target": 28717,
+          "terminated_stale_backends": 0,
+          "branch_wall_ms": 1023.591937,
+          "branch_timings_ms": {
+            "after_sql_ms": 375,
+            "total_ms": 1018,
+            "disk_copy_ms": 14,
+            "verify_ms": 369,
+            "copy_to_sql_ms": 625,
+            "pin_wait_ms": 6,
+            "machine_create_ms": 568
+          },
+          "first_sql": {
+            "wall_ms": 843.23824,
+            "pg_execution_ms": 495.32,
+            "shared_hit": 20003,
+            "shared_read": 0,
+            "plan_verified": true
+          },
+          "isolation": {
+            "write_marker": 10051,
+            "child_readback_matched": true,
+            "source_unchanged": true
+          },
+          "memory_kib": {
+            "worker-0": {
+              "before": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 5563136,
+                "used_kib": 2560600
+              },
+              "alive": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 5516380,
+                "used_kib": 2607356
+              },
+              "delta_used_kib": 46756
+            },
+            "worker-1": {
+              "before": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 6796076,
+                "used_kib": 1327660
+              },
+              "alive": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 6808108,
+                "used_kib": 1315628
+              },
+              "delta_used_kib": -12032
+            }
+          },
+          "remove_wall_ms": 225.091377,
+          "post_remove_verified": true
+        },
+        {
+          "arm_index": 1,
+          "placement": "opposite",
+          "requested_worker": "worker-1",
+          "source_worker": "worker-0",
+          "child_worker": "worker-1",
+          "distinct_workers": 2,
+          "placement_verified": true,
+          "source_running": true,
+          "child_running": true,
+          "cluster_running_machines": 2,
+          "machine_ids_distinct": true,
+          "whois_verified": true,
+          "postmaster_preserved": true,
+          "writable": true,
+          "resident_buffers_target": 28717,
+          "terminated_stale_backends": 0,
+          "branch_wall_ms": 1604.783766,
+          "branch_timings_ms": {
+            "after_sql_ms": 322,
+            "total_ms": 1595,
+            "disk_copy_ms": 17,
+            "verify_ms": 315,
+            "copy_to_sql_ms": 1260,
+            "pin_wait_ms": 5,
+            "machine_create_ms": 1192
+          },
+          "first_sql": {
+            "wall_ms": 847.532915,
+            "pg_execution_ms": 519.196,
+            "shared_hit": 20003,
+            "shared_read": 0,
+            "plan_verified": true
+          },
+          "isolation": {
+            "write_marker": 10052,
+            "child_readback_matched": true,
+            "source_unchanged": true
+          },
+          "memory_kib": {
+            "worker-0": {
+              "before": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 5555396,
+                "used_kib": 2568340
+              },
+              "alive": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 5567376,
+                "used_kib": 2556360
+              },
+              "delta_used_kib": -11980
+            },
+            "worker-1": {
+              "before": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 6808012,
+                "used_kib": 1315724
+              },
+              "alive": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 5642764,
+                "used_kib": 2480972
+              },
+              "delta_used_kib": 1165248
+            }
+          },
+          "remove_wall_ms": 417.524651,
+          "post_remove_verified": true
+        }
+      ]
+    },
+    {
+      "pair": 6,
+      "order": "opposite_first",
+      "snapshot": {
+        "fresh_point_seq": 6,
+        "resident_workers": [
+          "worker-0",
+          "worker-1"
+        ],
+        "replication_wait_ms": 27819.867895,
+        "wall_ms": 768.554917,
+        "prepare_ms": 436,
+        "checkpoint_ms": 27,
+        "capture_ms": 306,
+        "pin_ms": 9,
+        "total_ms": 762,
+        "pinned": true,
+        "resident_buffers_target": 28717,
+        "postmaster_matches_source": true
+      },
+      "arms": [
+        {
+          "arm_index": 0,
+          "placement": "opposite",
+          "requested_worker": "worker-1",
+          "source_worker": "worker-0",
+          "child_worker": "worker-1",
+          "distinct_workers": 2,
+          "placement_verified": true,
+          "source_running": true,
+          "child_running": true,
+          "cluster_running_machines": 2,
+          "machine_ids_distinct": true,
+          "whois_verified": true,
+          "postmaster_preserved": true,
+          "writable": true,
+          "resident_buffers_target": 28717,
+          "terminated_stale_backends": 0,
+          "branch_wall_ms": 1649.883496,
+          "branch_timings_ms": {
+            "after_sql_ms": 339,
+            "total_ms": 1638,
+            "disk_copy_ms": 18,
+            "verify_ms": 333,
+            "copy_to_sql_ms": 1284,
+            "pin_wait_ms": 5,
+            "machine_create_ms": 1230
+          },
+          "first_sql": {
+            "wall_ms": 847.958561,
+            "pg_execution_ms": 511.924,
+            "shared_hit": 20003,
+            "shared_read": 0,
+            "plan_verified": true
+          },
+          "isolation": {
+            "write_marker": 10062,
+            "child_readback_matched": true,
+            "source_unchanged": true
+          },
+          "memory_kib": {
+            "worker-0": {
+              "before": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 5503288,
+                "used_kib": 2620448
+              },
+              "alive": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 5500836,
+                "used_kib": 2622900
+              },
+              "delta_used_kib": 2452
+            },
+            "worker-1": {
+              "before": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 6834476,
+                "used_kib": 1289260
+              },
+              "alive": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 5635836,
+                "used_kib": 2487900
+              },
+              "delta_used_kib": 1198640
+            }
+          },
+          "remove_wall_ms": 418.223344,
+          "post_remove_verified": true
+        },
+        {
+          "arm_index": 1,
+          "placement": "same",
+          "requested_worker": "worker-0",
+          "source_worker": "worker-0",
+          "child_worker": "worker-0",
+          "distinct_workers": 1,
+          "placement_verified": true,
+          "source_running": true,
+          "child_running": true,
+          "cluster_running_machines": 2,
+          "machine_ids_distinct": true,
+          "whois_verified": true,
+          "postmaster_preserved": true,
+          "writable": true,
+          "resident_buffers_target": 28717,
+          "terminated_stale_backends": 0,
+          "branch_wall_ms": 979.609065,
+          "branch_timings_ms": {
+            "after_sql_ms": 379,
+            "total_ms": 973,
+            "disk_copy_ms": 13,
+            "verify_ms": 371,
+            "copy_to_sql_ms": 580,
+            "pin_wait_ms": 5,
+            "machine_create_ms": 528
+          },
+          "first_sql": {
+            "wall_ms": 806.428064,
+            "pg_execution_ms": 506.558,
+            "shared_hit": 20003,
+            "shared_read": 0,
+            "plan_verified": true
+          },
+          "isolation": {
+            "write_marker": 10061,
+            "child_readback_matched": true,
+            "source_unchanged": true
+          },
+          "memory_kib": {
+            "worker-0": {
+              "before": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 5500420,
+                "used_kib": 2623316
+              },
+              "alive": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 5460336,
+                "used_kib": 2663400
+              },
+              "delta_used_kib": 40084
+            },
+            "worker-1": {
+              "before": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 6609228,
+                "used_kib": 1514508
+              },
+              "alive": {
+                "mem_total_kib": 8123736,
+                "mem_available_kib": 6679044,
+                "used_kib": 1444692
+              },
+              "delta_used_kib": -69816
+            }
+          },
+          "remove_wall_ms": 218.701042,
+          "post_remove_verified": true
+        }
+      ]
+    }
+  ],
+  "post_run": {
+    "journal_primary_only": true,
+    "primary_unchanged": true,
+    "vx_single_running_primary": true,
+    "cleanup_errors_count": 0
+  },
+  "summary": {
+    "same": {
+      "count": 6,
+      "branch_wall_ms": {
+        "count": 6,
+        "min": 967.197795,
+        "median": 982.7831115,
+        "p95": 1023.591937,
+        "max": 1023.591937
+      },
+      "first_sql_wall_ms": {
+        "count": 6,
+        "min": 806.428064,
+        "median": 838.719083,
+        "p95": 886.894286,
+        "max": 886.894286
+      },
+      "first_sql_pg_execution_ms": {
+        "count": 6,
+        "min": 495.32,
+        "median": 503.7255,
+        "p95": 506.558,
+        "max": 506.558
+      },
+      "pin_wait_ms": {
+        "count": 6,
+        "min": 5.0,
+        "median": 6.0,
+        "p95": 7.0,
+        "max": 7.0
+      },
+      "target_worker_delta_kib": {
+        "count": 6,
+        "min": 27968.0,
+        "median": 40814.0,
+        "p95": 53780.0,
+        "max": 53780.0
+      },
+      "other_worker_delta_kib": {
+        "count": 6,
+        "min": -80312.0,
+        "median": -19692.0,
+        "p95": -12032.0,
+        "max": -12032.0
+      }
+    },
+    "opposite": {
+      "count": 6,
+      "branch_wall_ms": {
+        "count": 6,
+        "min": 1541.456419,
+        "median": 1600.346486,
+        "p95": 2200.011111,
+        "max": 2200.011111
+      },
+      "first_sql_wall_ms": {
+        "count": 6,
+        "min": 815.816641,
+        "median": 847.7457380000001,
+        "p95": 939.515931,
+        "max": 939.515931
+      },
+      "first_sql_pg_execution_ms": {
+        "count": 6,
+        "min": 470.657,
+        "median": 497.663,
+        "p95": 519.196,
+        "max": 519.196
+      },
+      "pin_wait_ms": {
+        "count": 6,
+        "min": 5.0,
+        "median": 6.5,
+        "p95": 11.0,
+        "max": 11.0
+      },
+      "target_worker_delta_kib": {
+        "count": 6,
+        "min": 1073580.0,
+        "median": 1157182.0,
+        "p95": 1338168.0,
+        "max": 1338168.0
+      },
+      "other_worker_delta_kib": {
+        "count": 6,
+        "min": -16332.0,
+        "median": -1624.0,
+        "p95": 3496.0,
+        "max": 3496.0
+      }
+    },
+    "paired_deltas": {
+      "branch_wall_ms_diff": {
+        "count": 6,
+        "min": 533.6165930000001,
+        "median": 604.5970380000001,
+        "p95": 1232.8133159999998,
+        "max": 1232.8133159999998
+      },
+      "branch_wall_ms_ratio": {
+        "count": 6,
+        "min": 1.529465674240978,
+        "median": 1.6187732523286689,
+        "p95": 2.2746237867508783,
+        "max": 2.2746237867508783
+      },
+      "first_sql_wall_ms_diff": {
+        "count": 6,
+        "min": -71.07764499999996,
+        "median": 22.912586000000033,
+        "p95": 121.62223400000005,
+        "max": 121.62223400000005
+      },
+      "first_sql_wall_ms_ratio": {
+        "count": 6,
+        "min": 0.9198578160644504,
+        "median": 1.0282961971912634,
+        "p95": 1.1487017621557731,
+        "max": 1.1487017621557731
+      },
+      "first_sql_pg_execution_ms_diff": {
+        "count": 6,
+        "min": -32.85700000000003,
+        "median": -6.236500000000007,
+        "p95": 23.876000000000033,
+        "max": 23.876000000000033
+      },
+      "first_sql_pg_execution_ms_ratio": {
+        "count": 6,
+        "min": 0.9347446148468562,
+        "median": 0.9876911275509033,
+        "p95": 1.0482031817814748,
+        "max": 1.0482031817814748
+      }
+    },
+    "by_order": {
+      "same_first": {
+        "pair_count": 3,
+        "same_branch_wall_ms_median": 1007.839826,
+        "opposite_branch_wall_ms_median": 1604.783766,
+        "same_first_sql_wall_ms_median": 881.721569,
+        "opposite_first_sql_wall_ms_median": 835.718442,
+        "same_first_sql_pg_execution_ms_median": 503.514,
+        "opposite_first_sql_pg_execution_ms_median": 486.868
+      },
+      "opposite_first": {
+        "pair_count": 3,
+        "same_branch_wall_ms_median": 979.609065,
+        "opposite_branch_wall_ms_median": 1595.909206,
+        "same_first_sql_wall_ms_median": 817.893697,
+        "opposite_first_sql_wall_ms_median": 898.314297,
+        "same_first_sql_pg_execution_ms_median": 505.996,
+        "opposite_first_sql_pg_execution_ms_median": 503.78
+      }
+    }
+  }
+}

@@ -1,6 +1,6 @@
 # WarmBranch lab
 
-[Results and method](README.md#the-first-query-then-the-same-query-again) distinguish the 30-pair series, the two transaction tests and the 32-guest memory experiment. The original single-worker runs predate this suite. Use a fresh directory for new output so the checked-in evidence stays intact.
+[Results and method](README.md#the-first-query-then-the-same-query-again) distinguish the 30-pair series, the two transaction tests and the 32-guest memory experiment. [Write pressure and paired placement](benchmarks/scale/README.md) have separate datasets and baselines. The original single-worker runs predate this suite. Use a fresh directory for new output so the checked-in evidence stays intact.
 
 Use disposable clusters and private output directories. Set `WARMBRANCH_DB` to a new journal per experiment. The proxy and CLI must share it. Keep credentials, `status --json`, journal files, logs, host names and raw error reports private. Never use `reconcile` against a shared journal while another operation is active.
 
@@ -9,6 +9,7 @@ Use disposable clusters and private output directories. Set `WARMBRANCH_DB` to a
 ```sh
 python3 benchmarks/verify.py
 python3 benchmarks/density32/verify.py
+python3 benchmarks/scale/verify.py
 cargo test --workspace --locked
 cargo test --locked -p warmbranch --lib --features fault-injection journal::tests::crash_boundary_keeps_durable_intent
 cargo build --release --locked -p warmbranch
@@ -83,7 +84,9 @@ If cluster telemetry stalls, do not count an unchanged heartbeat as another obse
 
 After each run, verify the journal and the actual machine, Point, disk and network inventories against the initial state. A green local test suite cannot substitute for this check.
 
-## Write pressure on 32 forks (protocol, no cloud result yet)
+## Write pressure on 32 forks
+
+[Five recorded waves, 32 writers and both memory baselines](benchmarks/scale/README.md#when-all-32-forks-write) · [Raw trace](benchmarks/scale/writes.json)
 
 Use a **disposable** isolated worker, a fresh private journal, an empty cluster and a running `warmbranch serve` on that journal. Supply `WARMBRANCH_DB`, `PGPASSWORD`, `PSQL` and the worker SSH alias privately. Configure worker page-out telemetry and disable OS swap. Establish the alias against the actual worker before measuring. Create a prewarmed `primary` using the same guest settings as the density run (scale 4, one vCPU, 384 MiB, 112 MB shared buffers, 1 GiB disk). Use the source password for the SQL sessions. Keep the source and its Point alive throughout.
 
@@ -98,7 +101,9 @@ Each trace row contains the client start offset, update acknowledgment offset, a
 
 After the experiment, check the journal, remove the disposable source and confirm empty machine, Point, disk and network inventories. A partial result or missing telemetry is not a successful run.
 
-## Paired placement timings (protocol, no cloud result yet)
+## Paired placement timings
+
+[Six recorded pairs, including both order splits](benchmarks/scale/README.md#when-the-fork-runs-on-a-peer) · [Raw trace](benchmarks/scale/placement.json)
 
 Use a separate two-worker cluster on shared storage. Before creating anything, confirm enough pool capacity on both workers, including reserve and per-worker allocation. Use a fresh private journal and a single prewarmed scale-15 `primary`. Start the proxy. Privately set `WB_WORKER_0` and `WB_WORKER_1` to distinct pinned SSH aliases mapped to the corresponding Virtax worker roles. Confirm both mappings before collecting resource samples.
 

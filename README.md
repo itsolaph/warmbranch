@@ -8,7 +8,7 @@ Fork a running PostgreSQL 17 database on [Virtax](https://github.com/boxd-sh/vir
 
 **One row, two balances.** In the demo we change the same account to `777` on `main` and `-333` on `exp-1`. A second read on `main` still returns `777`. We hibernate the branch, then connect with `psql`. The connection wakes it. The row still reads `-333`, and the branch reports **28,717 cached pages** for the table and its primary key.
 
-The opening replays a recorded session with shorter waits. At **0:53**, the video switches to a separate query benchmark. At **1:11**, it switches to a smaller workload to compare 32 running branches with 32 independently initialized databases.
+The opening replays a recorded session with shorter waits. At **0:53**, the video switches to a separate query benchmark. At **1:11**, it switches to a smaller workload to compare 32 running branches with 32 independently initialized databases. The [write and cross-worker tests](benchmarks/scale/README.md) below were recorded separately and are not in the video.
 
 ## The first query, then the same query again
 
@@ -38,6 +38,24 @@ Each number is the increase in whole-worker memory use above that group's source
 
 This test used a 4-vCPU, 32 GiB worker, `pgbench` scale 4 and 384 MiB per guest. An earlier attempt on a smaller worker did not complete. Both orders above started from scratch. [All checkpoints, sampling method and limits](benchmarks/density32/README.md) · [Placement traces: independent first](benchmarks/density32/independent-trace.json) / [forks first](benchmarks/density32/fork-trace.json)
 
+## What if every fork writes to the same rows?
+
+In a [separate run](benchmarks/scale/README.md#when-all-32-forks-write), each of 32 forks updated the same account IDs with its own balance. We held every transaction open until all 32 clients had acknowledged the update, then checked the source before releasing the commits. After five waves, each fork had changed all 400,000 accounts. **160 transactions committed, 12.8 million rows updated across the forks, no change to the source balances.**
+
+The idle figure above does not describe a busy fleet. At full coverage, whole-worker memory use was **8,152 MiB above the connected idle fleet** and **9,102 MiB above the source alone**. We did not run the same writes against 32 independent databases, so there is no write-load savings percentage.
+
+## What if the branch runs on another worker?
+
+Each of [six pairs](benchmarks/scale/README.md#when-the-fork-runs-on-a-peer) started from a fresh Point. We waited for both workers to hold it before timing either branch. That **additional wait took 28.019 seconds at the median**. It is separate from the branch times below.
+
+| Median per placement | Source worker | Other worker |
+| --- | ---: | ---: |
+| Branch command after replication | 982.78 ms | 1,600.35 ms |
+| First SQL call including client startup | 838.72 ms | 847.75 ms |
+| PostgreSQL execution within that call | 503.73 ms | 497.66 ms |
+
+The other worker took longer to create a branch in all six pairs. All 12 branches reported 28,717 target pages in shared buffers, zero PostgreSQL shared reads for the measured query, and independent balances for account 1. These results compare two warm placements, not a warm fork against a cold copy. A caller starting from a new snapshot must also budget for replication.
+
 ## Verify the results offline
 
 From the repository root, with Python 3.10 or newer, no cluster or third-party packages:
@@ -45,9 +63,10 @@ From the repository root, with Python 3.10 or newer, no cluster or third-party p
 ```sh
 python3 benchmarks/verify.py
 python3 benchmarks/density32/verify.py
+python3 benchmarks/scale/verify.py
 ```
 
-The first command recomputes the query results and checks the recorded transaction and recovery outcomes. The second verifies the memory report hashes, sample counters, both orders and placement traces. They check the exported evidence, not the original machines. See [EXPERIMENTS.md](EXPERIMENTS.md) to run new trials.
+The first command recomputes the query results and checks the recorded transaction and recovery outcomes. The second verifies the memory report hashes, sample counters, both orders and placement traces. The third checks the [write and placement records](benchmarks/scale/README.md), their collector hashes and the timing summaries. These commands check the exported evidence, not the original machines. See [EXPERIMENTS.md](EXPERIMENTS.md) to run new trials.
 
 ### What happens to an open transaction?
 
@@ -55,7 +74,7 @@ We took a snapshot during an uncommitted transfer. The parent committed balances
 
 [Single-worker report](benchmarks/single-worker.json) · [Two-worker report](benchmarks/two-workers.json) · [Placement samples](benchmarks/placement.jsonl) · [Test harness](tests/live_consistency.py)
 
-The two-worker result is a correctness check, not a speed comparison. It followed a failed attempt and a storage-pool resize. The recorded replay used `a8157ec`, the paired series `6aebeee`, the transaction tests `b50b08b` and the 32-guest experiment `7702a0b`.
+The earlier two-worker transaction result is a correctness check, not a speed comparison. It followed a failed attempt and a storage-pool resize. The recorded replay used `a8157ec`, the paired series `6aebeee`, the transaction tests `b50b08b` and the 32-guest experiment `7702a0b`.
 
 ### Earlier single-worker measurements
 
@@ -212,7 +231,7 @@ warmbranch destroy-all
 warmbranch lineage --once
 ```
 
-For the query series and density tests, start from fresh journals as described in [the lab guide](EXPERIMENTS.md).
+For the query, density, write and placement tests, start from fresh journals as described in [the lab guide](EXPERIMENTS.md).
 
 ## License & third-party notices
 
